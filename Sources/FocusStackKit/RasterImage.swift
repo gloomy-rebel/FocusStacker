@@ -122,10 +122,7 @@ public enum PNG {
                     data: buffer.baseAddress, width: info.width, height: info.height,
                     bitsPerComponent: info.bitsPerComponent, bytesPerRow: bytesPerRow,
                     space: info.colorSpace, bitmapInfo: bitmapInfo) else { return false }
-                context.setBlendMode(.copy)
-                if image.alphaInfo != .none && image.alphaInfo != .noneSkipLast && image.alphaInfo != .noneSkipFirst {
-                    context.setBlendMode(.normal)
-                }
+                // The buffer starts zeroed, so the default blend mode composites over black.
                 context.interpolationQuality = .none
                 context.draw(image, in: CGRect(x: 0, y: 0, width: info.width, height: info.height))
                 return true
