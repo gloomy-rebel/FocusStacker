@@ -122,4 +122,140 @@ kernel void resolveSums(device const float4 *sums [[buffer(0)]],
     float3 c = s.w > 0.0f ? s.rgb / s.w : float3(0.0f);
     target.write(float4(saturate(c), 1.0f), gid);
 }
+
+// MARK: - Method B: depth map
+
+// Per pixel: the sharpest frame so far and the focus values on both sides of it.
+struct Peak {
+    float best;
+    float index;
+    float before;
+    float after;
+    float previous;
+    float total;
+    float count;
+    float padding;
+};
+
+kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
+                      texture2d<float, access::read> focus [[texture(1)]],
+                      device Peak *peaks [[buffer(0)]],
+                      constant int &frame [[buffer(1)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    device Peak &p = peaks[gid.y * color.get_width() + gid.x];
+    bool valid = color.read(gid).a > 0.5f;
+    float f = valid ? max(focus.read(gid).r, 0.0f) : 0.0f;
+    if (frame == 0) {
+        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, 0.0f};
+        return;
+    }
+    if (f > p.best) {
+        p.best = f;
+        p.index = float(frame);
+        p.before = p.previous;
+        p.after = -1.0f;
+    } else if (float(frame) == p.index + 1.0f) {
+        p.after = f;
+    }
+    p.previous = f;
+    p.total += f;
+    p.count += valid ? 1.0f : 0.0f;
+}
+
+// Turns the peaks into (depth * confidence, confidence).
+// Confidence is low where no frame stands out: flat or noisy areas.
+kernel void depthFromPeaks(device const Peak *peaks [[buffer(0)]],
+                           constant float &noiseFloor [[buffer(1)]],
+                           texture2d<float, access::write> weighted [[texture(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    Peak p = peaks[gid.y * weighted.get_width() + gid.x];
+    float depth = p.index;
+    if (p.before >= 0.0f && p.after >= 0.0f) {
+        // Parabola through the logarithm of the three samples around the peak.
+        float l = log(p.before + 1e-12f);
+        float c = log(p.best + 1e-12f);
+        float r = log(p.after + 1e-12f);
+        float curvature = l - 2.0f * c + r;
+        if (curvature < 0.0f) {
+            depth += clamp(0.5f * (l - r) / curvature, -0.5f, 0.5f);
+        }
+    }
+    float mean = p.total / max(p.count, 1.0f);
+    float distinct = saturate(1.0f - mean / max(p.best, 1e-12f));
+    float strength = smoothstep(noiseFloor, 6.0f * noiseFloor, p.best);
+    float confidence = strength * distinct * distinct;
+    weighted.write(float4(depth * confidence, confidence, 0.0f, 0.0f), gid);
+}
+
+// 3x3 median of the depth, applied before confidence weighting to drop outliers.
+kernel void medianDepth(texture2d<float, access::read> source [[texture(0)]],
+                        texture2d<float, access::write> target [[texture(1)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    int2 size = int2(source.get_width(), source.get_height());
+    float v[9];
+    int n = 0;
+    float2 center = source.read(gid).rg;
+    float own = center.y > 0.0f ? center.x / center.y : 0.0f;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            float2 s = source.read(clamped(int2(gid) + int2(i, j), size)).rg;
+            v[n++] = s.y > 0.0f ? s.x / s.y : own;
+        }
+    }
+    for (int i = 1; i < 9; i++) {
+        float x = v[i];
+        int j = i - 1;
+        while (j >= 0 && v[j] > x) { v[j + 1] = v[j]; j--; }
+        v[j + 1] = x;
+    }
+    target.write(float4(v[4] * center.y, center.y, 0.0f, 0.0f), gid);
+}
+
+// Pull: average (depth * confidence, confidence) into the next coarser level.
+kernel void pullDepth(texture2d<float, access::read> fine [[texture(0)]],
+                      texture2d<float, access::write> coarse [[texture(1)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    int2 size = int2(fine.get_width(), fine.get_height());
+    int2 p = int2(gid) * 2;
+    float2 sum = fine.read(clamped(p, size)).rg
+               + fine.read(clamped(p + int2(1, 0), size)).rg
+               + fine.read(clamped(p + int2(0, 1), size)).rg
+               + fine.read(clamped(p + int2(1, 1), size)).rg;
+    coarse.write(float4(0.25f * sum, 0.0f, 0.0f), gid);
+}
+
+// Push: where a level lacks confidence, take the depth from the coarser result.
+kernel void pushDepth(texture2d<float, access::read> level [[texture(0)]],
+                      texture2d<float, access::sample> coarser [[texture(1)]],
+                      texture2d<float, access::write> target [[texture(2)]],
+                      constant float &trust [[buffer(0)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    constexpr sampler linear(coord::pixel, filter::linear, address::clamp_to_edge);
+    float2 s = level.read(gid).rg;
+    float fallback = coarser.sample(linear, (float2(gid) + 0.5f) * 0.5f).r;
+    float own = s.y > 0.0f ? s.x / s.y : fallback;
+    target.write(mix(fallback, own, saturate(s.y / trust)), gid);
+}
+
+// Top of the pyramid: nothing coarser to fall back to.
+kernel void seedDepth(texture2d<float, access::read> level [[texture(0)]],
+                      texture2d<float, access::write> target [[texture(1)]],
+                      constant float &fallback [[buffer(0)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    float2 s = level.read(gid).rg;
+    target.write(s.y > 0.0f ? s.x / s.y : fallback, gid);
+}
+
+// Adds a frame with a linear weight that is 1 when the depth map points at it.
+// The tiny constant covers pixels whose chosen frames have no data there.
+kernel void accumulateByDepth(texture2d<float, access::read> color [[texture(0)]],
+                              texture2d<float, access::read> depth [[texture(1)]],
+                              device float4 *sums [[buffer(0)]],
+                              constant int &frame [[buffer(1)]],
+                              uint2 gid [[thread_position_in_grid]]) {
+    float4 c = color.read(gid);
+    if (c.a <= 0.5f) { return; }
+    float weight = max(0.0f, 1.0f - abs(depth.read(gid).r - float(frame))) + 1e-6f;
+    sums[gid.y * color.get_width() + gid.x] += float4(c.rgb * weight, weight);
+}
 """

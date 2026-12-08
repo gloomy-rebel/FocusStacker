@@ -4,6 +4,9 @@ import Metal
 public enum StackMethod: String, CaseIterable, Sendable {
     /// Method A: every pixel is a contrast-weighted average of all frames.
     case weightedAverage = "a"
+    /// Method B: a map of the sharpest frame per pixel drives the composition.
+    /// Frames must be given in focus order.
+    case depthMap = "b"
 }
 
 public struct StackOptions: Equatable, Sendable {
@@ -51,6 +54,8 @@ public struct StackProgress: Sendable {
 
 public struct StackResult: Sendable {
     public let image: RasterImage
+    /// Grayscale depth map (method B only): black is the first frame, white the last.
+    public let depthMap: RasterImage?
     /// Reference-to-frame transforms that were applied.
     public let transforms: [SimilarityTransform]
 }
@@ -113,7 +118,7 @@ public final class FocusStacker {
         }
 
         let session = try Session(metal: metal, info: info, options: options)
-        let total = frames.count
+        let total = options.method == .depthMap ? 2 * frames.count : frames.count
         var done = 0
         func advance() {
             done += 1
@@ -121,6 +126,7 @@ public final class FocusStacker {
         }
 
         let image: RasterImage
+        var depthImage: RasterImage?
         switch options.method {
         case .weightedAverage:
             let sums = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD4<Float>>.stride)
@@ -138,14 +144,54 @@ public final class FocusStacker {
                 advance()
             }
             image = try session.resolve(sums)
+
+        case .depthMap:
+            let pixels = info.width * info.height
+            let depth: MTLTexture
+            do {
+                // First pass: find the sharpest frame of every pixel.
+                let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
+                try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+                    try session.upload(frame)
+                    try metal.run { encoder in
+                        try session.warp(applied[index], encoder)
+                        try session.measureFocus(smoothing: 0, encoder)
+                        try encoder.dispatch(
+                            "trackPeak", width: info.width, height: info.height,
+                            textures: [session.warped, session.focus], buffers: [peaks]
+                        ) { $0.setValue(Int32(index), index: 1) }
+                    }
+                    advance()
+                }
+                depth = try DepthMap.build(
+                    metal: metal, peaks: peaks, width: info.width, height: info.height,
+                    frameCount: frames.count, smoothing: options.smoothing, session: session)
+            }
+
+            // Second pass: compose from the frames the map points at.
+            let sums = try metal.makeBuffer(length: pixels * MemoryLayout<SIMD4<Float>>.stride)
+            try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+                try session.upload(frame)
+                try metal.run { encoder in
+                    try session.warp(applied[index], encoder)
+                    try encoder.dispatch(
+                        "accumulateByDepth", width: info.width, height: info.height,
+                        textures: [session.warped, depth], buffers: [sums]
+                    ) { $0.setValue(Int32(index), index: 1) }
+                }
+                advance()
+            }
+            image = try session.resolve(sums)
+            depthImage = DepthMap.image(from: depth, frameCount: frames.count)
         }
 
         var result = image
         if options.crop {
             let area = Self.commonArea(width: info.width, height: info.height, transforms: applied)
             result = image.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
+            depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
-        return StackResult(image: result, transforms: applied)
+        return StackResult(image: result, depthMap: depthImage, transforms: applied)
     }
 
     // MARK: - Input
@@ -247,7 +293,7 @@ private final class PendingFrame: @unchecked Sendable {
 }
 
 /// GPU resources reused by every frame of one stacking run.
-private final class Session {
+final class Session {
     let metal: MetalContext
     let info: PNG.Info
     let source: MTLTexture
