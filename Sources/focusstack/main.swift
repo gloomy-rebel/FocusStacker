@@ -1,0 +1,138 @@
+import FocusStackKit
+import Foundation
+
+let usage = """
+Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
+
+  -o, --output <archivo>     PNG de salida (obligatorio)
+  -m, --method <a|b>         a: media ponderada (por defecto); b: mapa de profundidad
+  -r, --radius <n>           radio de la medida de nitidez, \(StackOptions.radiusRange) (por defecto 8)
+  -s, --smoothing <n>        suavizado, \(StackOptions.smoothingRange) (por defecto 4)
+      --depth-map <archivo>  guarda el mapa de profundidad (solo método b)
+      --no-align             no alinear las imágenes
+      --no-crop              no recortar al área común tras alinear
+  -h, --help                 muestra esta ayuda
+
+Las imágenes de una carpeta se ordenan por nombre. El método b necesita que
+ese orden sea el de enfoque (de cerca a lejos o al revés).
+"""
+
+struct Arguments {
+    var inputs: [String] = []
+    var output: String?
+    var depthMap: String?
+    var options = StackOptions()
+}
+
+func parse(_ raw: [String]) throws -> Arguments {
+    var arguments = Arguments()
+    var iterator = raw.makeIterator()
+
+    func value(for flag: String) throws -> String {
+        guard let next = iterator.next() else { throw StackError.invalidOption("Falta el valor de \(flag).") }
+        return next
+    }
+    func number(for flag: String) throws -> Int {
+        let text = try value(for: flag)
+        guard let parsed = Int(text) else { throw StackError.invalidOption("\(flag) necesita un entero, no «\(text)».") }
+        return parsed
+    }
+
+    while let argument = iterator.next() {
+        switch argument {
+        case "-h", "--help":
+            print(usage)
+            exit(0)
+        case "-o", "--output":
+            arguments.output = try value(for: argument)
+        case "-m", "--method":
+            let name = try value(for: argument)
+            guard let method = StackMethod(rawValue: name.lowercased()) else {
+                throw StackError.invalidOption("Método desconocido: «\(name)». Usa a o b.")
+            }
+            arguments.options.method = method
+        case "-r", "--radius":
+            arguments.options.radius = try number(for: argument)
+        case "-s", "--smoothing":
+            arguments.options.smoothing = try number(for: argument)
+        case "--depth-map":
+            arguments.depthMap = try value(for: argument)
+        case "--no-align":
+            arguments.options.align = false
+        case "--no-crop":
+            arguments.options.crop = false
+        default:
+            if argument.hasPrefix("-") { throw StackError.invalidOption("Opción desconocida: \(argument)") }
+            arguments.inputs.append(argument)
+        }
+    }
+    return arguments
+}
+
+/// Directories expand to their PNG files; files are kept in the given order.
+func frames(from inputs: [String]) throws -> [URL] {
+    try inputs.flatMap { path -> [URL] in
+        let url = URL(fileURLWithPath: path)
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+            throw StackError.cannotRead(path)
+        }
+        return isDirectory.boolValue ? try PNG.files(in: url) : [url]
+    }
+}
+
+/// Validates an output path before spending time on the stack.
+func outputURL(_ path: String, inputs: [URL]) throws -> URL {
+    let url = URL(fileURLWithPath: path).standardizedFileURL
+    guard url.pathExtension.lowercased() == "png" else {
+        throw StackError.invalidOption("La salida debe terminar en .png: \(path)")
+    }
+    let target = url.resolvingSymlinksInPath().path.lowercased()
+    if inputs.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == target }) {
+        throw StackError.invalidOption("La salida no puede sobrescribir una imagen de entrada: \(path)")
+    }
+    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    return url
+}
+
+func log(_ message: String, terminator: String = "\n") {
+    FileHandle.standardError.write(Data((message + terminator).utf8))
+}
+
+do {
+    let arguments = try parse(Array(CommandLine.arguments.dropFirst()))
+    guard !arguments.inputs.isEmpty, let output = arguments.output else {
+        log(usage)
+        exit(2)
+    }
+    if arguments.depthMap != nil && arguments.options.method != .depthMap {
+        throw StackError.invalidOption("--depth-map solo se puede usar con --method b.")
+    }
+
+    let inputs = try frames(from: arguments.inputs)
+    let imageURL = try outputURL(output, inputs: inputs)
+    let depthURL = try arguments.depthMap.map { try outputURL($0, inputs: inputs) }
+
+    let start = Date()
+    let interactive = isatty(STDERR_FILENO) != 0
+    let stacker = try FocusStacker()
+    log("\(inputs.count) imágenes, método \(arguments.options.method.rawValue.uppercased())")
+
+    let result = try stacker.stack(inputs, options: arguments.options, progress: { progress in
+        let finished = progress.completed == progress.total
+        let line = "\(progress.stage.rawValue) \(progress.completed)/\(progress.total)"
+        if interactive {
+            log("\r\(line)   ", terminator: finished ? "\n" : "")
+        } else if finished {
+            log(line)
+        }
+    })
+
+    try PNG.write(result.image, to: imageURL)
+    if let depthURL, let depth = result.depthMap { try PNG.write(depth, to: depthURL) }
+    log(String(format: "Guardado %@ (%d×%d) en %.1f s",
+               imageURL.path, result.image.width, result.image.height, Date().timeIntervalSince(start)))
+} catch {
+    log("Error: \(error.localizedDescription)")
+    exit(1)
+}
