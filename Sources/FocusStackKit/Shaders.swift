@@ -134,7 +134,7 @@ struct Peak {
     float previous;
     float total;
     float count;
-    float padding;
+    float lowest;
 };
 
 kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
@@ -146,7 +146,7 @@ kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
     bool valid = color.read(gid).a > 0.5f;
     float f = valid ? max(focus.read(gid).r, 0.0f) : 0.0f;
     if (frame == 0) {
-        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, 0.0f};
+        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, valid ? f : INFINITY};
         return;
     }
     if (f > p.best) {
@@ -160,6 +160,7 @@ kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
     p.previous = f;
     p.total += f;
     p.count += valid ? 1.0f : 0.0f;
+    if (valid) { p.lowest = min(p.lowest, f); }
 }
 
 // Turns the peaks into (depth * confidence, confidence).
@@ -182,7 +183,7 @@ kernel void depthFromPeaks(device const Peak *peaks [[buffer(0)]],
     }
     float mean = p.total / max(p.count, 1.0f);
     float distinct = saturate(1.0f - mean / max(p.best, 1e-12f));
-    float strength = smoothstep(noiseFloor, 6.0f * noiseFloor, p.best);
+    float strength = smoothstep(1.5f * noiseFloor, 6.0f * noiseFloor, p.best);
     float confidence = strength * distinct * distinct;
     weighted.write(float4(depth * confidence, confidence, 0.0f, 0.0f), gid);
 }
