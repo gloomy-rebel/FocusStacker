@@ -1,0 +1,238 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+import Testing
+import UniformTypeIdentifiers
+@testable import FocusStackKit
+
+// MARK: - Synthetic images
+
+/// Deterministic noise so that failures are reproducible.
+struct Generator: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// Random 3×3 blocks: detail everywhere.
+func texture(width: Int, height: Int, seed: UInt64 = 7) -> [Float] {
+    var generator = Generator(state: seed)
+    let cells = (0..<((width / 3 + 1) * (height / 3 + 1))).map { _ in Float.random(in: 0.1...0.9, using: &generator) }
+    return (0..<width * height).map { i in cells[(i / width / 3) * (width / 3 + 1) + (i % width) / 3] }
+}
+
+func blur(_ pixels: [Float], width: Int, height: Int, radius: Int) -> [Float] {
+    var current = pixels
+    for horizontal in [true, false] {
+        var next = current
+        for y in 0..<height {
+            for x in 0..<width {
+                var sum: Float = 0
+                for d in -radius...radius {
+                    let sx = horizontal ? min(max(x + d, 0), width - 1) : x
+                    let sy = horizontal ? y : min(max(y + d, 0), height - 1)
+                    sum += current[sy * width + sx]
+                }
+                next[y * width + x] = sum / Float(2 * radius + 1)
+            }
+        }
+        current = next
+    }
+    return current
+}
+
+func raster(_ gray: [Float], width: Int, height: Int, bits: Int = 8,
+            space: CFString = CGColorSpace.sRGB) -> RasterImage {
+    let data: Data
+    if bits == 8 {
+        data = Data(gray.flatMap { value -> [UInt8] in
+            let v = UInt8((value * 255).rounded())
+            return [v, v, v, 255]
+        })
+    } else {
+        let words = gray.flatMap { value -> [UInt16] in
+            let v = UInt16((value * 65535).rounded())
+            return [v, v, v, 65535]
+        }
+        data = words.withUnsafeBytes { Data($0) }
+    }
+    return RasterImage(width: width, height: height, bitsPerComponent: bits, channels: 4,
+                       colorSpace: CGColorSpace(name: space)!, data: data)
+}
+
+final class TemporaryDirectory {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("focusstack-\(UUID().uuidString)")
+    init() throws { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
+    deinit { try? FileManager.default.removeItem(at: url) }
+
+    func write(_ image: RasterImage, _ name: String) throws -> URL {
+        let file = url.appendingPathComponent(name)
+        try PNG.write(image, to: file)
+        return file
+    }
+}
+
+/// Mean absolute error of the red channel, ignoring a margin around the borders.
+func meanError(_ image: RasterImage, _ expected: [Float], margin: Int, columns: Range<Int>? = nil) -> Float {
+    var sum: Float = 0
+    var count = 0
+    for y in margin..<image.height - margin {
+        for x in columns ?? margin..<image.width - margin {
+            let value = Float(image.data[(y * image.width + x) * 4]) / 255
+            sum += abs(value - expected[y * image.width + x])
+            count += 1
+        }
+    }
+    return sum / Float(count)
+}
+
+// MARK: - Tests
+
+@Test(arguments: [8, 16])
+func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
+    let directory = try TemporaryDirectory()
+    let image = raster(texture(width: 32, height: 24), width: 32, height: 24,
+                       bits: bits, space: CGColorSpace.adobeRGB1998)
+    let loaded = try PNG.load(directory.write(image, "a.png"))
+
+    #expect(loaded.width == 32 && loaded.height == 24)
+    #expect(loaded.bitsPerComponent == bits)
+    // ImageIO re-serializes the ICC profile, so compare what it means, not its bytes.
+    let xyz = CGColorSpace(name: CGColorSpace.genericXYZ)!
+    for color in [[1.0, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1], [0.5, 0.25, 0.75, 1]] {
+        let convert = { (space: CGColorSpace) in
+            CGColor(colorSpace: space, components: color.map { CGFloat($0) })!
+                .converted(to: xyz, intent: .relativeColorimetric, options: nil)!.components!
+        }
+        for (a, b) in zip(convert(loaded.colorSpace), convert(image.colorSpace)) {
+            #expect(abs(a - b) < 0.001)
+        }
+    }
+    // The fourth channel is padding, so compare color only.
+    let step = bits / 8
+    let differences = loaded.data.indices.filter { $0 % (4 * step) < 3 * step && loaded.data[$0] != image.data[$0] }
+    #expect(differences.isEmpty)
+}
+
+@Test func rejectsFilesThatAreNotPNG() throws {
+    let directory = try TemporaryDirectory()
+    let file = directory.url.appendingPathComponent("fake.png")
+    let image = raster(texture(width: 16, height: 16), width: 16, height: 16).makeCGImage()!
+    let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, image, nil)
+    #expect(CGImageDestinationFinalize(destination))
+
+    #expect(throws: StackError.notPNG("fake.png")) { try PNG.load(file) }
+}
+
+@Test func rejectsFramesOfDifferentSize() throws {
+    let directory = try TemporaryDirectory()
+    let a = try directory.write(raster(texture(width: 64, height: 48), width: 64, height: 48), "a.png")
+    let b = try directory.write(raster(texture(width: 64, height: 40), width: 64, height: 40), "b.png")
+    #expect(throws: StackError.self) { try FocusStacker().stack([a, b]) }
+}
+
+@Test func sortsNamesNaturally() {
+    let urls = ["f10.png", "f9.png", "f1.png"].map { URL(fileURLWithPath: "/tmp/\($0)") }
+    #expect(PNG.sorted(urls).map(\.lastPathComponent) == ["f1.png", "f9.png", "f10.png"])
+}
+
+@Test func transformsComposeAndInvert() {
+    let t = SimilarityTransform(a: 1.01, b: 0.02, tx: 5, ty: -3)
+    let identity = t.composed(with: t.inverse)
+    #expect(abs(identity.a - 1) < 1e-9 && abs(identity.b) < 1e-9)
+    #expect(abs(identity.tx) < 1e-9 && abs(identity.ty) < 1e-9)
+}
+
+@Test func registrationRecoversAKnownTransform() {
+    let width = 320, height = 240
+    let scene = blur(texture(width: width, height: height, seed: 3), width: width, height: height, radius: 3)
+    let truth = SimilarityTransform(a: 1.012, b: 0.006, tx: 7.5, ty: -4.25)
+
+    // moving(truth(q)) == scene(q), so moving(p) == scene(truth⁻¹(p)).
+    let inverse = truth.inverse
+    let cx = Double(width - 1) / 2, cy = Double(height - 1) / 2
+    var moved = [Float](repeating: 0.5, count: width * height)
+    for y in 0..<height {
+        for x in 0..<width {
+            let q = inverse.apply(Double(x) - cx, Double(y) - cy)
+            let u = q.x + cx, v = q.y + cy
+            guard u >= 0, v >= 0, u < Double(width - 1), v < Double(height - 1) else { continue }
+            let x0 = Int(u), y0 = Int(v)
+            let fx = Float(u) - Float(x0), fy = Float(v) - Float(y0)
+            let i = y0 * width + x0
+            moved[y * width + x] = (scene[i] * (1 - fx) + scene[i + 1] * fx) * (1 - fy)
+                + (scene[i + width] * (1 - fx) + scene[i + width + 1] * fx) * fy
+        }
+    }
+
+    let estimate = Registration.estimate(
+        reference: Pyramid(raster(scene, width: width, height: height)),
+        moving: Pyramid(raster(moved, width: width, height: height)))
+    #expect(abs(estimate.a - truth.a) < 0.001)
+    #expect(abs(estimate.b - truth.b) < 0.001)
+    #expect(abs(estimate.tx - truth.tx) < 0.15)
+    #expect(abs(estimate.ty - truth.ty) < 0.15)
+}
+
+@Test func chainingStartsAtTheReferenceFrame() {
+    let step = SimilarityTransform(tx: 2, ty: 1)
+    let chain = Registration.chain([step, step, step], reference: 2)
+    #expect(chain.map(\.tx) == [-4, -2, 0, 2])
+}
+
+@Test func commonAreaExcludesPixelsWithoutData() {
+    let area = FocusStacker.commonArea(
+        width: 100, height: 80,
+        transforms: [.identity, SimilarityTransform(tx: 10, ty: 0), SimilarityTransform(tx: -4, ty: -6)])
+    #expect(area.x == 4 && area.width == 86)
+    #expect(area.y == 6 && area.height == 74)
+}
+
+/// Three frames, each sharp in one vertical third and blurred elsewhere.
+@Test(arguments: StackMethod.allCases)
+func bothMethodsRecoverASharpImage(method: StackMethod) throws {
+    let width = 240, height = 160
+    let sharp = texture(width: width, height: height)
+    let soft = blur(sharp, width: width, height: height, radius: 4)
+    let directory = try TemporaryDirectory()
+    let frames = try (0..<3).map { band in
+        let pixels = sharp.indices.map { ($0 % width) / (width / 3) == band ? sharp[$0] : soft[$0] }
+        return try directory.write(raster(pixels, width: width, height: height), "\(band).png")
+    }
+
+    let result = try FocusStacker().stack(
+        frames, options: StackOptions(method: method, radius: 4, smoothing: 2, align: false))
+
+    #expect(result.image.width == width && result.image.height == height)
+    // Well inside each third, away from the seams, the output matches the sharp scene.
+    for band in 0..<3 {
+        let columns = band * 80 + 20..<band * 80 + 60
+        #expect(meanError(result.image, sharp, margin: 8, columns: columns) < 0.02, "band \(band)")
+    }
+    // A single input frame is much further from the truth.
+    #expect(meanError(try PNG.load(frames[0]), sharp, margin: 8) > 0.08)
+
+    if method == .depthMap {
+        let depth = try #require(result.depthMap)
+        let values = depth.data.withUnsafeBytes { Array($0.bindMemory(to: UInt16.self)) }
+        for (band, expected) in [0.0, 0.5, 1.0].enumerated() {
+            let value = Double(values[80 * width + band * 80 + 40]) / 65535
+            #expect(abs(value - expected) < 0.1, "band \(band): \(value)")
+        }
+    }
+}
+
+@Test func stackingCanBeCancelled() throws {
+    let directory = try TemporaryDirectory()
+    let image = raster(texture(width: 64, height: 48), width: 64, height: 48)
+    let frames = [try directory.write(image, "a.png"), try directory.write(image, "b.png")]
+    #expect(throws: StackError.cancelled) {
+        try FocusStacker().stack(frames, options: StackOptions(align: false), isCancelled: { true })
+    }
+}
