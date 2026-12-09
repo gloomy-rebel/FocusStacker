@@ -245,3 +245,64 @@ func oneSeriesIsPickedOutOfAFolder(files: [String], frames: [String], skipped: I
 
     #expect(try ImageFile.selection(from: files).frames.count == 2)
 }
+
+// MARK: - Writing
+
+@Test(arguments: OutputFormat.available, [8, 16])
+func everyOutputFormatRoundTrips(format: OutputFormat, bits: Int) throws {
+    let directory = try TemporaryDirectory()
+    let image = ramp(width: 128, height: 96, bits: bits)
+    let file = directory.url.appendingPathComponent("a.\(format.fileExtensions[0])")
+
+    try ImageFile.write(image, to: file, quality: 1)
+    let loaded = try ImageFile.load(file)
+
+    #expect(loaded.width == 128 && loaded.height == 96)
+    let source = try #require(CGImageSourceCreateWithURL(file as CFURL, nil))
+    #expect(CGImageSourceGetType(source) as String? == format.type.identifier)
+    let written = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    // No transparency is added, except the opaque channel OpenEXR always has.
+    #expect(format == .openEXR || [.none, .noneSkipLast, .noneSkipFirst].contains(written.alphaInfo))
+    if format.keepsSixteenBits {
+        #expect(loaded.bitsPerComponent == bits)
+        #expect(difference(loaded, image) < 0.0001 + (bits == 8 ? 0.001 : 0))
+    } else if loaded.bitsPerComponent == bits {
+        #expect(difference(loaded, image) < 0.02)
+    }
+}
+
+@Test func openEXRKeepsColorsOutsideSRGB() throws {
+    let directory = try TemporaryDirectory()
+    let space = CGColorSpace(name: CGColorSpace.adobeRGB1998)!
+    let pixels: [UInt16] = (0..<64).flatMap { _ in [0, 60000, 0, 65535] }
+    let image = RasterImage(width: 8, height: 8, bitsPerComponent: 16, channels: 4, colorSpace: space,
+                            data: pixels.withUnsafeBytes { Data($0) })
+    let file = directory.url.appendingPathComponent("green.exr")
+
+    try ImageFile.write(image, to: file)
+
+    #expect(try difference(ImageFile.load(file), image) < 0.005)
+}
+
+@Test func theExtensionChoosesTheFormat() throws {
+    let directory = try TemporaryDirectory()
+    #expect(OutputFormat(for: URL(fileURLWithPath: "/a.TIFF")) == .tiff)
+    #expect(OutputFormat(for: URL(fileURLWithPath: "/a.jpeg")) == .jpeg)
+    #expect(OutputFormat(for: URL(fileURLWithPath: "/a.webp")) == nil)
+    #expect(throws: StackError.self) {
+        try ImageFile.write(ramp(width: 8, height: 8), to: directory.url.appendingPathComponent("a.nef"))
+    }
+}
+
+@Test func lowerQualityMakesSmallerFiles() throws {
+    let directory = try TemporaryDirectory()
+    let image = raster(texture(width: 256, height: 256), width: 256, height: 256)
+    for format in OutputFormat.available where format.isLossy {
+        let sizes = try [0.3, 1.0].map { quality in
+            let file = directory.url.appendingPathComponent("q\(Int(quality * 10)).\(format.fileExtensions[0])")
+            try ImageFile.write(image, to: file, quality: quality)
+            return try Data(contentsOf: file).count
+        }
+        #expect(sizes[0] < sizes[1], "\(format.name)")
+    }
+}

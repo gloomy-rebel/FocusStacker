@@ -167,20 +167,6 @@ public enum ImageFile {
         }
     }
 
-    public static func write(_ image: RasterImage, to url: URL) throws {
-        let name = url.lastPathComponent
-        guard url.pathExtension.lowercased() == "png" else {
-            throw StackError.invalidOption(localized("The output must end in .png: \(name)", "La salida debe terminar en .png: \(name)"))
-        }
-        guard let cgImage = image.makeCGImage(),
-              let destination = CGImageDestinationCreateWithURL(
-                url as CFURL, UTType.png.identifier as CFString, 1, nil) else {
-            throw StackError.cannotWrite(name)
-        }
-        CGImageDestinationAddImage(destination, cgImage, nil)
-        guard CGImageDestinationFinalize(destination) else { throw StackError.cannotWrite(name) }
-    }
-
     // MARK: - Choosing the series
 
     /// The frames found among some files and folders, and the images left out.
