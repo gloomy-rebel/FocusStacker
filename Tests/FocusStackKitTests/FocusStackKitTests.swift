@@ -230,6 +230,59 @@ func bothMethodsRecoverASharpImage(method: StackMethod) throws {
     }
 }
 
+/// A textured square in front of a plain, noisy background whose brightness is
+/// different in every frame, as defocused surroundings are. No frame has detail
+/// there, so no part of it may look as if it came from somewhere else: a halo
+/// around the square or a blotch in the distance.
+@Test(arguments: StackMethod.allCases)
+func plainBackgroundHasNoHaloAroundTheSubject(method: StackMethod) throws {
+    let width = 800, height = 600
+    let inside = { (x: Int, y: Int, margin: Int) in
+        (300 - margin..<500 + margin).contains(x) && (200 - margin..<400 + margin).contains(y)
+    }
+    let side = 200
+    let sharp = texture(width: side, height: side)
+    let directory = try TemporaryDirectory()
+    var generator = Generator(state: 11)
+    // The square is sharp in the last frame only.
+    let frames = try (0..<5).map { index in
+        let radius = (4 - index) * 2
+        let subject = radius == 0 ? sharp : blur(sharp, width: side, height: side, radius: radius)
+        let pixels = (0..<width * height).map { i in
+            inside(i % width, i / width, 0)
+                ? subject[(i / width - 200) * side + i % width - 300]
+                : 0.4 + 0.05 * Float(index) + Float.random(in: -0.008...0.008, using: &generator)
+        }
+        return try directory.write(raster(pixels, width: width, height: height), "\(index).png")
+    }
+
+    let result = try FocusStacker().stack(frames, options: StackOptions(method: method, align: false))
+
+    // Mean of every block of the background, away from the edges of the square.
+    var means: [Float] = []
+    for top in stride(from: 0, to: height, by: 40) {
+        for left in stride(from: 0, to: width, by: 40) {
+            let corners = [(left, top), (left + 39, top), (left, top + 39), (left + 39, top + 39)]
+            if corners.contains(where: { inside($0.0, $0.1, 24) }) { continue }
+            var sum = 0
+            for y in top..<top + 40 {
+                for x in left..<left + 40 { sum += Int(result.image.data[(y * width + x) * 4]) }
+            }
+            means.append(Float(sum) / 1600 / 255)
+        }
+    }
+    #expect(means.max()! - means.min()! < 0.02)
+
+    // The square is still taken from the frame where it is sharp.
+    var error: Float = 0
+    for y in 220..<380 {
+        for x in 320..<480 {
+            error += abs(Float(result.image.data[(y * width + x) * 4]) / 255 - sharp[(y - 200) * side + x - 300])
+        }
+    }
+    #expect(error / (160 * 160) < 0.02)
+}
+
 @Test(arguments: StackMethod.allCases)
 func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
     let width = 240, height = 160
@@ -246,9 +299,8 @@ func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
     let watched = try FocusStacker().stack(frames, options: options, preview: { previews.append($0) })
 
     #expect(watched.image.data == plain.image.data)
-    // One preview per frame and pass: alignment, then one or two stacking passes.
-    let passes = method == .depthMap ? 2 : 1
-    #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: 1 + passes).flatMap { $0 })
+    // One preview per frame and pass: alignment, then two stacking passes.
+    #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: 3).flatMap { $0 })
     #expect(previews.prefix(3).allSatisfy { $0.stage == .aligning && $0.canvas == nil })
     // Images this small are not reduced, so the last composite is the result.
     let last = try #require(previews.last?.canvas)
@@ -289,7 +341,7 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
         preview: { if let canvas = $0.canvas { canvases.append(canvas) } })
 
     #expect(watched.image.data == plain.image.data)
-    #expect(canvases.count == (method == .depthMap ? 6 : 3))
+    #expect(canvases.count == 6)
     /// Mean gray, from 0 to 1, well inside one third of a canvas.
     func shade(_ canvas: RasterImage, band: Int) -> Double {
         var sum = 0, count = 0

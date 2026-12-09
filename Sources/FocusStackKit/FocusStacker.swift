@@ -3,10 +3,10 @@ import Metal
 import simd
 
 public enum StackMethod: String, CaseIterable, Sendable {
-    /// Method A: every pixel is a contrast-weighted average of all frames.
+    /// Method A: every pixel is a contrast-weighted average of all frames. Where
+    /// no frame has detail, it follows the depth map instead.
     case weightedAverage = "a"
     /// Method B: a map of the sharpest frame per pixel drives the composition.
-    /// Frames must be given in focus order.
     case depthMap = "b"
 }
 
@@ -153,7 +153,7 @@ public final class FocusStacker {
         for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
             session.noise = simd_max(session.noise, try session.noiseLevel(of: PNG.load(url)))
         }
-        let total = options.method == .depthMap ? 2 * frames.count : frames.count
+        let total = 2 * frames.count
         var done = 0
         func advance() {
             done += 1
@@ -168,107 +168,98 @@ public final class FocusStacker {
         let showsDepth = preview != nil && previewStyle == .depthMap
         let showsComposite = preview != nil && previewStyle == .composite
 
-        let image: RasterImage
-        var depthImage: RasterImage?
-        switch options.method {
-        case .weightedAverage:
-            let sums = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD4<Float>>.stride)
-            let best = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<Float>.stride)
-            let depths = showsDepth
-                ? try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
-                : nil
+        let averaging = options.method == .weightedAverage
+        let pixels = info.width * info.height
+        let sums = try metal.makeBuffer(length: pixels * MemoryLayout<SIMD4<Float>>.stride)
+        // The colors a composite preview shows until the second pass replaces them.
+        let provisional = showsComposite
+            ? try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
+            : nil
+        let depth: MTLTexture
+        // Where the result keeps method A's average instead of following the map.
+        let coverage: MTLTexture
+        do {
+            // First pass: find the sharpest frame of every pixel and, for method A,
+            // average the frames by their sharpness.
+            let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
+            let best = averaging ? try metal.makeBuffer(length: pixels * MemoryLayout<Float>.stride) : nil
             try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
                 session.upload(frame)
                 try metal.run { encoder in
                     try session.warp(applied[index], encoder)
-                    try session.measureFocus(smoothing: options.smoothing, encoder)
+                    try session.measureFocus(smoothing: 0, encoder)
                     try encoder.dispatch(
-                        "accumulateByFocus", width: info.width, height: info.height,
-                        textures: [session.warped, session.focus], buffers: [sums, best]
-                    ) { $0.setValue(Self.weightExponent, index: 2) }
-                    if let depths {
+                        "trackPeak", width: info.width, height: info.height,
+                        textures: [session.warped, session.focus, session.fine], buffers: [peaks]
+                    ) { $0.setValue(Int32(index), index: 1) }
+                    if let best {
+                        try session.soften(options.smoothing, encoder)
                         try encoder.dispatch(
-                            "trackSharpest", width: info.width, height: info.height,
-                            textures: [session.warped, session.focus], buffers: [depths]
+                            "accumulateByFocus", width: info.width, height: info.height,
+                            textures: [session.warped, session.focus], buffers: [sums, best]
+                        ) { $0.setValue(Self.weightExponent, index: 2) }
+                    } else if let provisional {
+                        try encoder.dispatch(
+                            "keepSharpest", width: info.width, height: info.height,
+                            textures: [session.warped, provisional], buffers: [peaks]
                         ) { $0.setValue(Int32(index), index: 1) }
                     }
                 }
                 try show(index) { previewer in
-                    if let depths {
-                        return try previewer.depthImage(
-                            ofPeaks: depths, floatsPerPixel: 2, frameCount: frames.count,
-                            minimumFocus: 0.15 * session.noise.x)
-                    }
-                    return try previewer.image(ofSums: sums, fallback: session.warped, minimumWeight: 0)
-                }
-                advance()
-            }
-            image = try session.resolve(sums)
-
-        case .depthMap:
-            let pixels = info.width * info.height
-            let depth: MTLTexture
-            let sharpest = showsComposite
-                ? try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
-                : nil
-            do {
-                // First pass: find the sharpest frame of every pixel.
-                let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
-                try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
-                    session.upload(frame)
-                    try metal.run { encoder in
-                        try session.warp(applied[index], encoder)
-                        try session.measureFocus(smoothing: 0, encoder)
-                        try encoder.dispatch(
-                            "trackPeak", width: info.width, height: info.height,
-                            textures: [session.warped, session.focus], buffers: [peaks]
-                        ) { $0.setValue(Int32(index), index: 1) }
-                        if let sharpest {
-                            try encoder.dispatch(
-                                "keepSharpest", width: info.width, height: info.height,
-                                textures: [session.warped, sharpest], buffers: [peaks]
-                            ) { $0.setValue(Int32(index), index: 1) }
-                        }
-                    }
-                    try show(index) { previewer in
-                        if let sharpest { return try previewer.image(of: sharpest) }
+                    if showsDepth {
                         return try previewer.depthImage(
                             ofPeaks: peaks, floatsPerPixel: 8, frameCount: frames.count,
                             minimumFocus: 0.15 * session.noise.x)
                     }
-                    advance()
-                }
-                depth = try DepthMap.build(
-                    metal: metal, peaks: peaks, width: info.width, height: info.height,
-                    frameCount: frames.count, smoothing: options.smoothing, session: session)
-            }
-
-            // Second pass: compose from the frames the map points at.
-            let finishedDepth = showsDepth
-                ? try previewer?.depthImage(of: depth, frameCount: frames.count)
-                : nil
-            let sums = try metal.makeBuffer(length: pixels * MemoryLayout<SIMD4<Float>>.stride)
-            try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
-                session.upload(frame)
-                try metal.run { encoder in
-                    try session.warp(applied[index], encoder)
-                    try encoder.dispatch(
-                        "accumulateByDepth", width: info.width, height: info.height,
-                        textures: [session.warped, depth], buffers: [sums]
-                    ) { $0.setValue(Int32(index), index: 1) }
-                }
-                try show(index) { previewer in
-                    if let finishedDepth { return finishedDepth }
-                    // The final composition replaces the provisional one as it grows. Until
-                    // the last frame, nearly weightless pixels still show the provisional one.
-                    let minimumWeight: Float = index == frames.count - 1 ? 0 : 0.001
-                    return try previewer.image(ofSums: sums, fallback: sharpest!, minimumWeight: minimumWeight)
+                    if averaging {
+                        return try previewer.image(ofSums: sums, fallback: session.warped, minimumWeight: 0)
+                    }
+                    return try previewer.image(of: provisional!)
                 }
                 advance()
             }
-            image = try session.resolve(sums)
-            depthImage = DepthMap.image(from: depth, frameCount: frames.count)
+            depth = try DepthMap.build(
+                metal: metal, peaks: peaks, width: info.width, height: info.height,
+                frameCount: frames.count, smoothing: options.smoothing, session: session)
+            coverage = averaging ? try session.detailCoverage(of: peaks) : try session.noCoverage()
         }
+        if averaging {
+            try metal.run { encoder in
+                if let provisional {
+                    try encoder.dispatch(
+                        "resolveSums", width: info.width, height: info.height,
+                        textures: [provisional], buffers: [sums])
+                }
+                try encoder.dispatch(
+                    "seedBlend", width: info.width, height: info.height,
+                    textures: [coverage], buffers: [sums])
+            }
+        }
+
+        // Second pass: compose from the frames the map points at.
+        let finishedDepth = showsDepth
+            ? try previewer?.depthImage(of: depth, frameCount: frames.count)
+            : nil
+        try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+            session.upload(frame)
+            try metal.run { encoder in
+                try session.warp(applied[index], encoder)
+                try encoder.dispatch(
+                    "accumulateByDepth", width: info.width, height: info.height,
+                    textures: [session.warped, depth, coverage], buffers: [sums]
+                ) { $0.setValue(Int32(index), index: 1) }
+            }
+            try show(index) { previewer in
+                if let finishedDepth { return finishedDepth }
+                // The final composition replaces the provisional one as it grows. Until
+                // the last frame, nearly weightless pixels still show the provisional one.
+                let minimumWeight: Float = index == frames.count - 1 ? 0 : 0.001
+                return try previewer.image(ofSums: sums, fallback: provisional!, minimumWeight: minimumWeight)
+            }
+            advance()
+        }
+        let image = try session.resolve(sums)
+        var depthImage = averaging ? nil : DepthMap.image(from: depth, frameCount: frames.count)
 
         var result = image
         if options.crop {
@@ -390,7 +381,8 @@ final class Session {
     /// Noise is multiplied by this before being subtracted from the measure.
     private static let noiseMargin: Float = 3
     private let energy: MTLTexture
-    private let narrow: MTLTexture
+    /// Full size detail of the last measured frame.
+    let fine: MTLTexture
     private let scratch: MTLTexture
     /// Reduced copies of the frame, at quarter and sixteenth size.
     private let medium: Level
@@ -402,6 +394,7 @@ final class Session {
         let scratch: MTLTexture
     }
     private let window: [Float]
+    private let radius: Int
 
     init(metal: MetalContext, info: PNG.Info, options: StackOptions) throws {
         self.metal = metal
@@ -411,7 +404,7 @@ final class Session {
         warped = try metal.makeTexture(.rgba16Unorm, width: w, height: h)
         focus = try metal.makeTexture(.r32Float, width: w, height: h)
         energy = try metal.makeTexture(.r32Float, width: w, height: h)
-        narrow = try metal.makeTexture(.r32Float, width: w, height: h)
+        fine = try metal.makeTexture(.r32Float, width: w, height: h)
         scratch = try metal.makeTexture(.r32Float, width: w, height: h)
         func level(_ divisor: Int) throws -> Level {
             let sw = (w + divisor - 1) / divisor, sh = (h + divisor - 1) / divisor
@@ -421,6 +414,7 @@ final class Session {
         medium = try level(4)
         coarse = try level(16)
         window = Array(repeating: 1 / Float(2 * options.radius + 1), count: 2 * options.radius + 1)
+        radius = options.radius
     }
 
     func upload(_ frame: RasterImage) {
@@ -439,7 +433,7 @@ final class Session {
     }
 
     /// Detail energy of `warped` at three sizes, each averaged over the window.
-    /// Results are left in `narrow`, `medium.energy` and `coarse.energy`.
+    /// Results are left in `fine`, `medium.energy` and `coarse.energy`.
     private func measureLevels(_ encoder: MetalContext.Encoder) throws {
         let w = info.width, h = info.height
         try encoder.dispatch("smoothedLuma", width: w, height: h, textures: [warped, scratch])
@@ -453,7 +447,7 @@ final class Session {
             finer = level.luma
         }
         // Last, because it reuses `scratch`, which held the luma until here.
-        try filter(energy, into: narrow, weights: window, encoder)
+        try filter(energy, into: fine, weights: window, encoder)
     }
 
     /// A low percentile of each level's measure: the value of featureless areas.
@@ -474,7 +468,7 @@ final class Session {
             sample.sort()
             return max(sample[sample.count / 5], 1e-9)
         }
-        return SIMD3(percentile(narrow), percentile(medium.energy), percentile(coarse.energy))
+        return SIMD3(percentile(fine), percentile(medium.energy), percentile(coarse.energy))
     }
 
     /// Leaves the sharpness of `warped` in `focus`.
@@ -483,11 +477,40 @@ final class Session {
         let threshold = Self.noiseMargin * noise
         try encoder.dispatch(
             "combineScales", width: info.width, height: info.height,
-            textures: [narrow, medium.energy, coarse.energy, focus]
+            textures: [fine, medium.energy, coarse.energy, focus]
         ) { $0.setValue(threshold, index: 0) }
+        try soften(smoothing, encoder)
+    }
+
+    /// Smooths the measure left in `focus`.
+    func soften(_ smoothing: Int, _ encoder: MetalContext.Encoder) throws {
         if smoothing > 0 {
             try filter(focus, into: focus, weights: Self.gaussian(sigma: Float(smoothing)), encoder)
         }
+    }
+
+    /// For every pixel, the part of its surroundings where some frame has real detail.
+    func detailCoverage(of peaks: MTLBuffer) throws -> MTLTexture {
+        let coverage = try metal.makeTexture(.r32Float, width: info.width, height: info.height)
+        // Wide enough to dilute a speck the size of the sharpness window.
+        let sigma = min(1.5 * Float(radius), 32)
+        try metal.run { encoder in
+            try encoder.dispatch(
+                "detailMask", width: info.width, height: info.height,
+                textures: [coverage], buffers: [peaks]
+            ) { $0.setValue(noise.x, index: 1) }
+            try filter(coverage, into: coverage, weights: Self.gaussian(sigma: sigma), encoder)
+        }
+        return coverage
+    }
+
+    /// The coverage that leaves every pixel to the depth map.
+    func noCoverage() throws -> MTLTexture {
+        let coverage = try metal.makeTexture(.r32Float, width: 1, height: 1)
+        var none: Float = 0
+        coverage.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0,
+                         withBytes: &none, bytesPerRow: MemoryLayout<Float>.stride)
+        return coverage
     }
 
     /// Separable filter; `input` and `output` may be the same texture.

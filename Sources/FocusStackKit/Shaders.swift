@@ -168,9 +168,10 @@ kernel void resolveSums(device const float4 *sums [[buffer(0)]],
     target.write(float4(saturate(c), 1.0f), gid);
 }
 
-// MARK: - Method B: depth map
+// MARK: - Depth map
 
 // Per pixel: the sharpest frame so far and the focus values on both sides of it.
+// `detail` is the most full size detail seen in any frame.
 struct Peak {
     float best;
     float index;
@@ -179,19 +180,21 @@ struct Peak {
     float previous;
     float total;
     float count;
-    float padding;
+    float detail;
 };
 
 kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
                       texture2d<float, access::read> focus [[texture(1)]],
+                      texture2d<float, access::read> fine [[texture(2)]],
                       device Peak *peaks [[buffer(0)]],
                       constant int &frame [[buffer(1)]],
                       uint2 gid [[thread_position_in_grid]]) {
     device Peak &p = peaks[gid.y * color.get_width() + gid.x];
     bool valid = color.read(gid).a > 0.5f;
     float f = valid ? max(focus.read(gid).r, 0.0f) : 0.0f;
+    float detail = valid ? fine.read(gid).r : 0.0f;
     if (frame == 0) {
-        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, 0.0f};
+        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, detail};
         return;
     }
     if (f > p.best) {
@@ -205,6 +208,7 @@ kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
     p.previous = f;
     p.total += f;
     p.count += valid ? 1.0f : 0.0f;
+    p.detail = max(p.detail, detail);
 }
 
 // Turns the peaks into (depth * confidence, confidence).
@@ -292,16 +296,47 @@ kernel void seedDepth(texture2d<float, access::read> level [[texture(0)]],
     target.write(s.y > 0.0f ? s.x / s.y : fallback, gid);
 }
 
+// Method A keeps its average only where there is real detail. Elsewhere noise,
+// or the detail of a nearby subject, would decide the weights and leave blotches
+// and halos, so those pixels follow the depth map, as in method B.
+
+// Marks the pixels where some frame has full size detail well above the noise.
+kernel void detailMask(device const Peak *peaks [[buffer(0)]],
+                       constant float &noiseFloor [[buffer(1)]],
+                       texture2d<float, access::write> mask [[texture(0)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    float detail = peaks[gid.y * mask.get_width() + gid.x].detail;
+    mask.write(smoothstep(3.0f * noiseFloor, 6.0f * noiseFloor, detail), gid);
+}
+
+// The share of the average in a pixel, from the part of its surroundings that is
+// marked, so that isolated specks do not count. A 1x1 texture serves every pixel.
+static float averageShare(texture2d<float, access::read> coverage, uint2 gid) {
+    uint2 size = uint2(coverage.get_width(), coverage.get_height());
+    return smoothstep(0.25f, 0.55f, coverage.read(min(gid, size - 1)).r);
+}
+
+// Turns the accumulated average into its share of the blend, ready for the
+// frames of the depth map to add the rest.
+kernel void seedBlend(texture2d<float, access::read> coverage [[texture(0)]],
+                      device float4 *sums [[buffer(0)]],
+                      uint2 gid [[thread_position_in_grid]]) {
+    device float4 &s = sums[gid.y * coverage.get_width() + gid.x];
+    s = s.w > 0.0f ? float4(s.rgb / s.w, 1.0f) * averageShare(coverage, gid) : float4(0.0f);
+}
+
 // Adds a frame with a linear weight that is 1 when the depth map points at it.
 // The tiny constant covers pixels whose chosen frames have no data there.
 kernel void accumulateByDepth(texture2d<float, access::read> color [[texture(0)]],
                               texture2d<float, access::read> depth [[texture(1)]],
+                              texture2d<float, access::read> coverage [[texture(2)]],
                               device float4 *sums [[buffer(0)]],
                               constant int &frame [[buffer(1)]],
                               uint2 gid [[thread_position_in_grid]]) {
     float4 c = color.read(gid);
     if (c.a <= 0.5f) { return; }
     float weight = max(0.0f, 1.0f - abs(depth.read(gid).r - float(frame))) + 1e-6f;
+    weight *= 1.0f - averageShare(coverage, gid);
     sums[gid.y * color.get_width() + gid.x] += float4(c.rgb * weight, weight);
 }
 
@@ -361,19 +396,6 @@ kernel void previewSums(device const float4 *sums [[buffer(0)]],
         }
     }
     target.write(float4(sum / max(n, 1.0f), 1.0f), gid);
-}
-
-// Method A has no depth map; for its preview, this notes the sharpest frame of
-// every pixel as (best focus, frame).
-kernel void trackSharpest(texture2d<float, access::read> color [[texture(0)]],
-                          texture2d<float, access::read> focus [[texture(1)]],
-                          device float2 *sharpest [[buffer(0)]],
-                          constant int &frame [[buffer(1)]],
-                          uint2 gid [[thread_position_in_grid]]) {
-    if (color.read(gid).a <= 0.5f) { return; }
-    uint i = gid.y * color.get_width() + gid.x;
-    float f = focus.read(gid).r;
-    if (f > sharpest[i].x) { sharpest[i] = float2(f, float(frame)); }
 }
 
 // Shade of a depth in a preview. The first frame stays clearly above the black
