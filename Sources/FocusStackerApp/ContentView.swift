@@ -53,7 +53,13 @@ struct ContentView: View {
                     ZoomableImageView(image: image)
                 } else if model.frames.isEmpty {
                     ContentUnavailableView {
-                        Label(localized("No images", "Sin imágenes"), systemImage: "square.stack.3d.up")
+                        VStack(spacing: 8) {
+                            Image(nsImage: NSApp.applicationIconImage)
+                                .resizable()
+                                .frame(width: 128, height: 128)
+                                .accessibilityHidden(true)
+                            Text(localized("No images", "Sin imágenes"))
+                        }
                     } description: {
                         Text(localized("Drag a folder of PNG images here.", "Arrastra aquí una carpeta con imágenes PNG."))
                     } actions: {
