@@ -34,7 +34,8 @@ final class AppSettings {
         animation = UserDefaults.standard.string(forKey: Self.animationKey)
             .flatMap(PreviewStyle.init(rawValue:)) ?? .depthMap
         let own = Self.defaults(of: Bundle.main.bundleIdentifier)?[Self.languagesKey] as? [String]
-        language = own.map { Language.preferred(from: $0) }
+        // The storage, so that loading the choice does not apply it again.
+        _language = own.map { Language.preferred(from: $0) }
     }
 
     private func applyLanguage() {
