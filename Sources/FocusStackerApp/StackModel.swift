@@ -36,12 +36,16 @@ final class StackModel {
     private(set) var animation = PreviewStyle.depthMap
     /// The status line, worded when drawn so that it follows the language.
     private(set) var status: () -> String = {
-        localized("Open a folder of PNG images or drag it onto the window.",
-                  "Abre una carpeta con imágenes PNG o arrástrala a la ventana.")
+        localized("Open a folder of images or drag it onto the window.",
+                  "Abre una carpeta con imágenes o arrástrala a la ventana.")
     }
     var errorMessage: String?
 
     private var framesByName: [URL] = []
+    /// Images next to the photos that were not taken as part of the series.
+    private var leftOut: [URL] = []
+    /// The photo whose camera data and location a saved result may carry.
+    private var original: URL?
     /// Both only depend on the photos, so they are reused between runs.
     private var framesByFocus: [URL]?
     private var alignments: (frames: [URL], values: [FrameAlignment])?
@@ -61,8 +65,9 @@ final class StackModel {
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = [.png]
-        panel.message = localized("Choose a folder or several PNG images", "Elige una carpeta o varias imágenes PNG")
+        panel.allowedContentTypes = ImageFile.readableTypes + [.rawImage]
+        panel.message = localized("Choose a folder or several images (RAW, JPEG, TIFF, PNG…)",
+                                  "Elige una carpeta o varias imágenes (RAW, JPEG, TIFF, PNG…)")
         if panel.runModal() == .OK { open(panel.urls) }
     }
 
@@ -72,6 +77,7 @@ final class StackModel {
             let selection = try ImageFile.selection(from: urls)
             guard selection.frames.count >= 2 else { throw StackError.notEnoughFrames }
             framesByName = selection.frames
+            leftOut = selection.skipped
             frames = framesByName
             framesByFocus = nil
             alignments = nil
@@ -92,6 +98,9 @@ final class StackModel {
     private func loadSelectedFrame() {
         guard let url = selectedFrame else { return }
         Task {
+            // Moving through the photos quickly should not develop each one.
+            try? await Task.sleep(for: .milliseconds(120))
+            guard selectedFrame == url else { return }
             let image = await Task.detached(priority: .userInitiated) {
                 (try? ImageFile.load(url))?.makeCGImage()
             }.value
@@ -150,6 +159,7 @@ final class StackModel {
                 use(output.frames, sortedByFocus: sorts)
                 if options.align { alignments = (output.frames, output.result.alignments) }
                 result = output.result.image
+                original = ImageFile.reference(of: output.frames)
                 resultImage = output.image
                 preview = .result
                 let method = options.method.rawValue.uppercased()
@@ -189,17 +199,29 @@ final class StackModel {
     func showSavePanel() {
         guard let image = result else { return }
         let panel = NSSavePanel()
-        panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = localized("stacked", "apilado") + "_\(options.method.rawValue).png"
+        panel.allowedContentTypes = [settings.saveFormat.type]
+        let base = localized("stacked", "apilado") + "_\(options.method.rawValue)"
+        panel.nameFieldStringValue = base + "." + settings.saveFormat.fileExtensions[0]
+        let settings = settings
+        panel.accessoryView = SaveAccessory.makeView(settings: settings) { format in
+            panel.allowedContentTypes = [format.type]
+            let name = (panel.nameFieldStringValue as NSString).deletingPathExtension
+            panel.nameFieldStringValue = name + "." + format.fileExtensions[0]
+        }
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        if frames.contains(where: { $0.standardizedFileURL.path.lowercased() == url.standardizedFileURL.path.lowercased() }) {
+        // Neither the series nor the images beside it, but a result may be replaced.
+        let protected = frames + leftOut.filter { !ImageFile.isSavedResult($0) }
+        if protected.contains(where: { $0.standardizedFileURL.path.lowercased() == url.standardizedFileURL.path.lowercased() }) {
             errorMessage = localized("An input image cannot be overwritten.", "No se puede sobrescribir una imagen de entrada.")
             return
         }
+        let quality = settings.saveQuality, metadata = settings.metadata, original = original
         status = { localized("Saving…", "Guardando…") }
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try ImageFile.write(image, to: url) }.value
+                try await Task.detached(priority: .userInitiated) {
+                    try ImageFile.write(image, to: url, quality: quality, original: original, metadata: metadata)
+                }.value
                 status = { localized("Saved to \(url.path)", "Guardado en \(url.path)") }
             } catch {
                 status = { localized("Could not save.", "No se pudo guardar.") }

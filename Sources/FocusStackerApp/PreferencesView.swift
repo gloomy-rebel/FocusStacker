@@ -42,9 +42,20 @@ struct PreferencesView: View {
                     "For photos whose names do not follow the focus order. Takes a few seconds more the first time.",
                     "Para fotos cuyos nombres no siguen el orden de enfoque. Tarda unos segundos más la primera vez."))
             }
+
+            Section {
+                Toggle(localized("Copy photo information", "Copiar datos de la foto"),
+                       isOn: $settings.copyPhotoInformation)
+                Toggle(localized("Copy location (GPS)", "Copiar ubicación (GPS)"),
+                       isOn: $settings.copyLocation)
+            } footer: {
+                footnote(localized(
+                    "Camera, lens, exposure and date come from the middle photo of the series. JPEG 2000 and OpenEXR files cannot hold them.",
+                    "La cámara, el objetivo, la exposición y la fecha salen de la foto central de la serie. Los archivos JPEG 2000 y OpenEXR no pueden guardarlos."))
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 350)
+        .frame(width: 480, height: 520)
     }
 
     private func footnote(_ text: String) -> some View {

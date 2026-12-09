@@ -61,7 +61,7 @@ struct ContentView: View {
                             Text(localized("No images", "Sin imágenes"))
                         }
                     } description: {
-                        Text(localized("Drag a folder of PNG images here.", "Arrastra aquí una carpeta con imágenes PNG."))
+                        Text(localized("Drag a folder of images here.", "Arrastra aquí una carpeta con imágenes."))
                     } actions: {
                         Button(localized("Open…", "Abrir…")) { model.showOpenPanel() }
                     }
@@ -113,7 +113,7 @@ private struct FrameList: View {
         }
         .toolbar {
             Button(localized("Open", "Abrir"), systemImage: "folder") { model.showOpenPanel() }
-                .help(localized("Open a folder or PNG images", "Abrir carpeta o imágenes PNG"))
+                .help(localized("Open a folder or images", "Abrir carpeta o imágenes"))
                 .disabled(model.isProcessing)
             SettingsLink {
                 Label(localized("Settings", "Configuración"), systemImage: "gearshape")
@@ -180,7 +180,7 @@ private struct ParameterPanel: View {
             }
 
             Divider()
-            Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel() }
+            Button(localized("Save…", "Guardar…")) { model.showSavePanel() }
                 .disabled(model.result == nil || model.isProcessing)
 
             Spacer()

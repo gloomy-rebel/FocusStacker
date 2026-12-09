@@ -27,7 +27,7 @@ struct FocusStackerApp: App {
                     .disabled(model.isProcessing)
             }
             CommandGroup(replacing: .saveItem) {
-                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel() }
+                Button(localized("Save…", "Guardar…")) { model.showSavePanel() }
                     .keyboardShortcut("s")
                     .disabled(model.result == nil || model.isProcessing)
             }
