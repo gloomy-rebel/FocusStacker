@@ -61,6 +61,46 @@ prueba, menos de un segundo en A y B y unos dos en C, y no cambia el resultado.
 El orden y el alineado se calculan una vez por carpeta, así que probar otros
 parámetros es bastante más rápido.
 
+## Retoque
+
+Con un resultado en pantalla, la vista **Retoque** muestra dos paneles con zoom y
+desplazamiento sincronizados: a la izquierda la foto de origen elegida (alineada
+con el resultado) y a la derecha el resultado, que se pinta con tres pinceles.
+
+- **Copiar del origen**: pinta con la misma zona de la foto elegida.
+- **Clonar**: «clonar zona» (origen y destino se mueven juntos) o «pintar con
+  patrón» (copia siempre el mismo punto). **⌥ clic** fija el origen. «Solo textura»
+  trae el detalle del origen y conserva el color del destino.
+- **Borrar**: devuelve lo que hizo el apilado.
+
+Tamaño, dureza, tolerancia de color (con menos de 1 solo se pinta donde el color se
+parece al del centro del pincel) y brillo (±1 EV) se ajustan en el panel.
+
+| Acción | Atajo |
+| --- | --- |
+| Tamaño | `[` `]` o ⌥ + rueda |
+| Dureza / tolerancia / brillo | ⌥⇧ + rueda / ⇧ + rueda / ⌃ + rueda |
+| Zoom | ⌘ + rueda o pellizco; `0` ajusta a la ventana |
+| Foto de origen | Re Pág / Av Pág, la lista, o **F9** para la foto bajo el puntero (también ⌘U) |
+| Ocultar los cambios | mantener el botón derecho o `H` |
+| Deshacer / rehacer | ⌘Z / ⇧⌘Z por pincelada; ⌥⌘Z / ⇧⌥⌘Z por operación completa |
+| Cuadrícula | ⌘G |
+
+El nombre de la foto de la que sale el píxel bajo el puntero aparece en el panel.
+«Mostrar» resalta lo que viene de la foto actual (mapa de origen) o pinta cada píxel
+según su foto (mapa de profundidad). El mapa de origen se calcula en los tres
+métodos; en A y C es aproximado, porque mezclan varias fotos.
+
+**Guardar** incluye el retoque (el nombre propuesto lleva `_retocado`). Procesar de
+nuevo o abrir otra serie avisa antes de descartarlo.
+
+**Proyectos**: *Archivo → Guardar proyecto…* (⇧⌘S) escribe un `.fsproj` (JSON) con
+las rutas de las fotos, las opciones, el alineado y todas las pinceladas. No guarda
+píxeles: al abrirlo (⇧⌘O, o arrastrándolo a la ventana) se apila otra vez con el orden
+y el alineado guardados y se repiten las pinceladas, así que el deshacer sigue
+funcionando. Avisa si falta alguna foto o si cambió desde que se guardó. No está
+incluido usar otro resultado como origen.
+
 ## Configuración
 
 Se abre con el botón del engranaje, desde el menú **Focus Stacker** o con ⌘,.

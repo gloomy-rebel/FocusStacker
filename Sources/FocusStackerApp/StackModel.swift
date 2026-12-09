@@ -34,6 +34,8 @@ final class StackModel {
     private(set) var retouch: RetouchModel?
     private(set) var isPreparingRetouch = false
     private var stackResult: StackResult?
+    /// Strokes of an opened project, to repeat once its photos are stacked again.
+    private var pendingHistory: RetouchHistory?
     /// The photos in the order the result was made from them.
     private var resultFrames: [URL] = []
 
@@ -86,6 +88,10 @@ final class StackModel {
 
     func open(_ urls: [URL]) {
         guard !isProcessing, confirmDiscardingRetouch() else { return }
+        if urls.count == 1, urls[0].pathExtension.lowercased() == ProjectFile.fileExtension {
+            openProject(at: urls[0])
+            return
+        }
         do {
             let selection = try ImageFile.selection(from: urls)
             guard selection.frames.count >= 2 else { throw StackError.notEnoughFrames }
@@ -181,7 +187,7 @@ final class StackModel {
                 resultFrames = output.frames
                 original = ImageFile.reference(of: output.frames)
                 resultImage = output.image
-                preview = .result
+                preview = pendingHistory == nil ? .result : .retouch
                 let method = options.method.rawValue.uppercased()
                 let width = output.result.image.width, height = output.result.image.height
                 let seconds = Date().timeIntervalSince(started)
@@ -225,8 +231,12 @@ final class StackModel {
         let box = Unchecked(stackResult)
         Task {
             do {
+                let history = pendingHistory
+                pendingHistory = nil
                 let session = try await Task.detached(priority: .userInitiated) {
-                    Unchecked(try FocusStacker().makeRetouchSession(frames: frames, result: box.value))
+                    let session = try FocusStacker().makeRetouchSession(frames: frames, result: box.value)
+                    if let history { try session.replay(history) }
+                    return Unchecked(session)
                 }.value.value
                 let model = RetouchModel(session: session, frames: frames)
                 model.onSourceChanged = { [weak self] index in self?.selectedFrame = frames[index] }
@@ -238,6 +248,66 @@ final class StackModel {
                 preview = .result
             }
             isPreparingRetouch = false
+        }
+    }
+
+    // MARK: - Projects
+
+    private static let projectType = UTType(filenameExtension: ProjectFile.fileExtension) ?? .json
+
+    func saveProject() {
+        guard let stackResult, !isProcessing else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [Self.projectType]
+        panel.nameFieldStringValue = localized("stacked", "apilado") + "_\(options.method.rawValue)."
+            + ProjectFile.fileExtension
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let project = ProjectFile(
+            frames: resultFrames, options: options, alignments: stackResult.alignments,
+            history: retouch?.session.history ?? RetouchHistory(), projectURL: url)
+        do {
+            try project.write(to: url)
+            status = { localized("Project saved to \(url.path)", "Proyecto guardado en \(url.path)") }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func showOpenProjectPanel() {
+        guard !isProcessing, confirmDiscardingRetouch() else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.projectType]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        openProject(at: url)
+    }
+
+    func openProject(at url: URL) {
+        do {
+            let project = try ProjectFile.read(from: url)
+            let found = try project.resolvePhotos(projectURL: url)
+            framesByName = found.urls
+            leftOut = []
+            frames = found.urls
+            framesByFocus = found.urls
+            alignments = project.options.align ? (found.urls, project.frameAlignments) : nil
+            options = project.stackOptions
+            result = nil
+            resultImage = nil
+            stackResult = nil
+            retouch = nil
+            preview = .frame
+            selectedFrame = frames.first
+            pendingHistory = project.history
+            let changed = found.changed
+            process()
+            if !changed.isEmpty {
+                errorMessage = localized(
+                    "These photos changed since the project was saved, so the retouching may not match: ",
+                    "Estas fotos han cambiado desde que se guardó el proyecto, así que el retoque puede no coincidir: ")
+                    + changed.joined(separator: ", ")
+            }
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 

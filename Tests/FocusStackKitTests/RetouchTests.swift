@@ -99,3 +99,33 @@ private func pixels(_ image: RasterImage) -> [UInt8] { Array(image.data) }
     let a = (100 * out.width + 150) * bpp, b = (40 * out.width + 40) * bpp
     #expect(Array(out.data[a..<a + 3]) == Array(out.data[b..<b + 3]))
 }
+
+@Test func aProjectRoundTripsAndFindsItsPhotos() throws {
+    let (session, frames, result, directory) = try makeSession()
+    defer { withExtendedLifetime(directory) {} }
+    try session.loadSource(1)
+    try session.beginStroke(Brush(kind: .copy, size: 30), at: SIMD2(50, 50))
+    try session.addPoint(SIMD2(90, 60))
+    session.endStroke()
+    let options = StackOptions(method: .depthMap, radius: 4, smoothing: 2, align: false)
+    let url = directory.url.appendingPathComponent("a.fsproj")
+    try ProjectFile(frames: frames, options: options, alignments: result.alignments,
+                    history: session.history, projectURL: url).write(to: url)
+
+    let project = try ProjectFile.read(from: url)
+    #expect(project.history == session.history)
+    #expect(project.stackOptions == options)
+    #expect(project.frameAlignments == result.alignments)
+    let found = try project.resolvePhotos(projectURL: url)
+    #expect(found.urls.map(\.lastPathComponent) == frames.map(\.lastPathComponent) && found.changed.isEmpty)
+
+    // Opening the project again gives the same retouched image.
+    let stacker = try FocusStacker()
+    let again = try stacker.stack(found.urls, options: project.stackOptions, alignments: project.frameAlignments)
+    let reopened = try stacker.makeRetouchSession(frames: found.urls, result: again)
+    try reopened.replay(project.history)
+    #expect(pixels(reopened.exportImage()) == pixels(session.exportImage()))
+
+    try FileManager.default.removeItem(at: frames[0])
+    #expect(throws: (any Error).self) { try project.resolvePhotos(projectURL: url) }
+}

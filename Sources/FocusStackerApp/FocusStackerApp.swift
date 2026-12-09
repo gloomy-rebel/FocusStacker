@@ -52,9 +52,17 @@ struct FocusStackerApp: App {
                 .keyboardShortcut("g")
                 .disabled(model.preview != .retouch)
             }
+            CommandGroup(after: .newItem) {
+                Button(localized("Open Project…", "Abrir proyecto…")) { model.showOpenProjectPanel() }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                    .disabled(model.isProcessing)
+            }
             CommandGroup(replacing: .saveItem) {
                 Button(localized("Save…", "Guardar…")) { model.showSavePanel() }
                     .keyboardShortcut("s")
+                    .disabled(model.result == nil || model.isProcessing)
+                Button(localized("Save Project…", "Guardar proyecto…")) { model.saveProject() }
+                    .keyboardShortcut("s", modifiers: [.command, .shift])
                     .disabled(model.result == nil || model.isProcessing)
             }
         }
