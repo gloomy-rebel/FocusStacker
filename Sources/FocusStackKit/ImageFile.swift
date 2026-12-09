@@ -181,11 +181,64 @@ public enum ImageFile {
         guard CGImageDestinationFinalize(destination) else { throw StackError.cannotWrite(name) }
     }
 
-    /// PNG files of a directory in natural name order (IMG_9 before IMG_10).
-    public static func files(in directory: URL) throws -> [URL] {
-        let contents = try FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
-        return sorted(contents.filter { $0.pathExtension.lowercased() == "png" })
+    // MARK: - Choosing the series
+
+    /// The frames found among some files and folders, and the images left out.
+    public struct Selection: Sendable {
+        public let frames: [URL]
+        public let skipped: [URL]
+
+        public init(frames: [URL], skipped: [URL]) {
+            self.frames = frames
+            self.skipped = skipped
+        }
+    }
+
+    /// Whether this is a result saved by this program, going by its default name.
+    public static func isSavedResult(_ url: URL) -> Bool {
+        url.deletingPathExtension().lastPathComponent.range(
+            of: "^(stacked|apilado)_[abc]( [0-9]+)?$", options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    /// Picks one series out of files and folders: camera RAW if there are some,
+    /// so that the JPEG a camera saves next to each stays out, and the most
+    /// frequent format otherwise. Results saved into a folder are left out too.
+    /// The frames come back in name order.
+    public static func selection(from urls: [URL]) throws -> Selection {
+        var images: [(url: URL, type: UTType)] = []
+        var skipped: [URL] = []
+        for url in urls {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
+                throw StackError.cannotRead(url.lastPathComponent)
+            }
+            let files = isDirectory.boolValue
+                ? try FileManager.default.contentsOfDirectory(
+                    at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+                : [url]
+            for file in files {
+                guard let type = UTType(filenameExtension: file.pathExtension.lowercased()),
+                      type.conforms(to: .rawImage) || readableTypes.contains(type) else { continue }
+                if isDirectory.boolValue && isSavedResult(file) {
+                    skipped.append(file)
+                } else {
+                    images.append((file, type))
+                }
+            }
+        }
+        let raw = images.filter { $0.type.conforms(to: .rawImage) }
+        let groups = Dictionary(grouping: raw.count >= 2 ? raw : images, by: \.type)
+        // Between formats with as many files, the one that keeps the most wins.
+        let preference = [
+            "public.jpeg": 0, "com.ilm.openexr-image": 2, "public.png": 3,
+            "com.adobe.photoshop-image": 4, "public.tiff": 5,
+        ]
+        let chosen = groups.max { a, b in
+            (a.value.count, preference[a.key.identifier] ?? 1, a.key.identifier)
+                < (b.value.count, preference[b.key.identifier] ?? 1, b.key.identifier)
+        }?.key
+        skipped += images.filter { $0.type != chosen }.map(\.url)
+        return Selection(frames: sorted(images.filter { $0.type == chosen }.map(\.url)), skipped: sorted(skipped))
     }
 
     public static func sorted(_ urls: [URL]) -> [URL] {

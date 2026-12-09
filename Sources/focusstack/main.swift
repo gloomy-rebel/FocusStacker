@@ -97,16 +97,24 @@ func parse(_ raw: [String]) throws -> Arguments {
     return arguments
 }
 
-/// Directories expand to their PNG files; files are kept in the given order.
-func frames(from inputs: [String]) throws -> [URL] {
-    try inputs.flatMap { path -> [URL] in
+/// A folder expands to the series found in it; files are kept in the given order.
+func frames(from inputs: [String]) throws -> ImageFile.Selection {
+    var frames: [URL] = [], skipped: [URL] = []
+    for path in inputs {
         let url = URL(fileURLWithPath: path)
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             throw StackError.cannotRead(path)
         }
-        return isDirectory.boolValue ? try ImageFile.files(in: url) : [url]
+        if isDirectory.boolValue {
+            let found = try ImageFile.selection(from: [url])
+            frames += found.frames
+            skipped += found.skipped
+        } else {
+            frames.append(url)
+        }
     }
+    return ImageFile.Selection(frames: frames, skipped: skipped)
 }
 
 /// Validates an output path before spending time on the stack.
@@ -140,9 +148,17 @@ do {
             "--depth-map can only be used with --method b.", "--depth-map solo se puede usar con --method b."))
     }
 
-    let inputs = try frames(from: arguments.inputs)
-    let imageURL = try outputURL(output, inputs: inputs)
-    let depthURL = try arguments.depthMap.map { try outputURL($0, inputs: inputs) }
+    let selection = try frames(from: arguments.inputs)
+    let inputs = selection.frames
+    // Images left out of the series are not ours to overwrite either.
+    let untouchable = inputs + selection.skipped.filter { !ImageFile.isSavedResult($0) }
+    let imageURL = try outputURL(output, inputs: untouchable)
+    let depthURL = try arguments.depthMap.map { try outputURL($0, inputs: untouchable) }
+    if !selection.skipped.isEmpty {
+        let count = selection.skipped.count
+        log(localized("Left out of the series: \(count) image files",
+                      "Fuera de la serie: \(count) archivos de imagen"))
+    }
 
     let start = Date()
     let interactive = isatty(STDERR_FILENO) != 0

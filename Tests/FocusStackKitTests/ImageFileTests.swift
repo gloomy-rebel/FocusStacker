@@ -209,3 +209,39 @@ func compressedPhotosAreTurnedOnce(type: String, suffix: String) throws {
     #expect(series.info.width == 40 && series.info.height == 64)
     #expect(try series.load(frames[2]).width == 40)
 }
+
+// MARK: - Choosing the series
+
+private func touch(_ names: [String], in directory: TemporaryDirectory) throws {
+    for name in names { try Data().write(to: directory.url.appendingPathComponent(name)) }
+}
+
+@Test(arguments: [
+    // The camera's JPEG next to each RAW stays out.
+    (["a.NEF", "a.JPG", "b.NEF", "b.JPG", "c.jpg", "notes.txt", "a.xmp"], ["a.NEF", "b.NEF"], 3),
+    // Without RAW, the most frequent format; saved results stay out.
+    (["f2.jpg", "f1.jpg", "f10.jpg", "other.png", "stacked_a.jpg", "apilado_c 2.jpg"], ["f1.jpg", "f2.jpg", "f10.jpg"], 3),
+    // With as many of each, the format that keeps the most.
+    (["a.jpg", "b.jpg", "a.tif", "b.tif"], ["a.tif", "b.tif"], 2),
+    // Both spellings of an extension are one format.
+    (["a.jpg", "b.jpeg", "c.png"], ["a.jpg", "b.jpeg"], 1),
+    (["a.orf", "b.orf", "a.jpg"], ["a.orf", "b.orf"], 1),
+    (["a.gif", "b.gif"], [String](), 0),
+])
+func oneSeriesIsPickedOutOfAFolder(files: [String], frames: [String], skipped: Int) throws {
+    let directory = try TemporaryDirectory()
+    try touch(files, in: directory)
+
+    let selection = try ImageFile.selection(from: [directory.url])
+
+    #expect(selection.frames.map(\.lastPathComponent) == frames)
+    #expect(selection.skipped.count == skipped)
+}
+
+@Test func filesChosenByHandKeepResultsNames() throws {
+    let directory = try TemporaryDirectory()
+    try touch(["stacked_a.png", "stacked_b.png"], in: directory)
+    let files = ["stacked_a.png", "stacked_b.png"].map { directory.url.appendingPathComponent($0) }
+
+    #expect(try ImageFile.selection(from: files).frames.count == 2)
+}

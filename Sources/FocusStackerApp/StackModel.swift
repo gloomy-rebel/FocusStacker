@@ -69,28 +69,24 @@ final class StackModel {
     func open(_ urls: [URL]) {
         guard !isProcessing else { return }
         do {
-            let files = try urls.flatMap { url -> [URL] in
-                if url.hasDirectoryPath || isDirectory(url) { return try ImageFile.files(in: url) }
-                return url.pathExtension.lowercased() == "png" ? [url] : []
-            }
-            guard files.count >= 2 else { throw StackError.notEnoughFrames }
-            framesByName = ImageFile.sorted(files)
+            let selection = try ImageFile.selection(from: urls)
+            guard selection.frames.count >= 2 else { throw StackError.notEnoughFrames }
+            framesByName = selection.frames
             frames = framesByName
             framesByFocus = nil
             alignments = nil
             result = nil
             resultImage = nil
             selectedFrame = frames.first
-            let count = frames.count
-            status = { localized("\(count) images loaded.", "\(count) imágenes cargadas.") }
+            let count = frames.count, left = selection.skipped.count
+            status = {
+                let loaded = localized("\(count) images loaded.", "\(count) imágenes cargadas.")
+                return left == 0 ? loaded : loaded + localized(
+                    " Left out of the series: \(left).", " Fuera de la serie: \(left).")
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
-    }
-
-    private func isDirectory(_ url: URL) -> Bool {
-        var directory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) && directory.boolValue
     }
 
     private func loadSelectedFrame() {
