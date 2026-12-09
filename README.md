@@ -4,7 +4,9 @@
 
 Focus stacking en macOS con Swift y Metal, sin librerías de terceros. Combina
 varias fotos de una misma escena, cada una enfocada a una distancia distinta, en
-una sola imagen nítida. Entrada y salida solo en **PNG**.
+una sola imagen nítida. Lee fotos **RAW** de cámara y los formatos de imagen
+habituales, y guarda en TIFF, PNG, JPEG, HEIC, AVIF, PSD, JPEG 2000 u OpenEXR. Todo
+con las bibliotecas de Apple (ImageIO y Core Image).
 
 Implementa tres métodos inspirados en los A, B y C de Helicon Focus. Son
 implementaciones propias: los algoritmos de Helicon son propietarios.
@@ -28,7 +30,8 @@ open "build/Focus Stacker.app"
 2. Elige el método y ajusta radio y suavizado (el método C no usa el radio).
 3. Pulsa **Procesar** (*Process*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
-5. Guárdalo con **Guardar PNG…** (*Save PNG…*, ⌘S).
+5. Guárdalo con **Guardar…** (*Save…*, ⌘S): en el diálogo se elige el formato y,
+   en los que pierden calidad, cuánta.
 
 ### Animación del apilado
 
@@ -67,6 +70,8 @@ Se abre con el botón del engranaje, desde el menú **Focus Stacker** o con ⌘,
 | Idioma (*Language*) | Del sistema, English, Español | Del sistema |
 | Animación al procesar (*Processing animation*) | Mapa de profundidad, resultado en curso | Mapa de profundidad |
 | Ordenar las fotos por enfoque (*Sort photos by focus*) | Activado, desactivado | Desactivado |
+| Copiar datos de la foto (*Copy photo information*) | Activado, desactivado | Desactivado |
+| Copiar ubicación (GPS) (*Copy location (GPS)*) | Activado, desactivado | Desactivado |
 
 El idioma cambia al instante, sin perder las fotos ni el resultado. Los menús y
 diálogos que pone macOS cambian al reiniciar la app. Los cambios de animación y
@@ -76,6 +81,14 @@ Con **Ordenar las fotos por enfoque** activado, la app averigua el orden antes d
 alinear y la lista de fotos pasa a mostrarlo. Desactivado, se usa el orden por
 nombre.
 
+Los dos ajustes de copia son independientes y, mientras estén desactivados, el
+resultado no lleva ningún dato de las fotos. Se copian de la foto central de la
+serie por nombre (cámara, objetivo, exposición, fecha, autor y derechos; con el
+segundo, el GPS y los nombres de lugar). No se copian las notas del fabricante ni
+las miniaturas, y la orientación se pone en «normal» porque los píxeles ya
+están girados. **JPEG 2000 y OpenEXR no pueden guardar estos datos** (PSD guarda
+los de la cámara pero pierde los nombres de lugar).
+
 ## Línea de comandos
 
 ```bash
@@ -83,7 +96,7 @@ swift build -c release
 ```
 
 ```bash
-.build/release/focusstack ~/Desktop/focus_stacking_test_images -m a -o output/metodo_a.png
+.build/release/focusstack ~/Desktop/focus_stacking_test_images -m a -o output/metodo_a.tif
 ```
 
 ```bash
@@ -96,11 +109,14 @@ swift build -c release
 
 | Opción | Efecto | Por defecto |
 | --- | --- | --- |
-| `-o`, `--output` | PNG de salida (obligatorio) | |
+| `-o`, `--output` | Resultado (obligatorio); la extensión fija el formato: `tif`, `png`, `jpg`, `heic`, `avif`, `psd`, `jp2`, `exr` | |
 | `-m`, `--method` | `a`: media ponderada; `b`: mapa de profundidad; `c`: pirámide | `a` |
 | `-r`, `--radius` | Área en la que se mide la nitidez (1 a 64); C no la usa | 8 |
 | `-s`, `--smoothing` | Suavizado de las transiciones (0 a 32) | 4 |
-| `--depth-map` | Guarda el mapa de profundidad (solo método b) | |
+| `--quality` | Calidad de `jpg`, `heic`, `avif` y `jp2` (1 a 100) | 90 |
+| `--depth-map` | Guarda el mapa de profundidad en `tif`, `png` o `psd` (solo método b) | |
+| `--metadata` | Copia cámara, objetivo, exposición y fecha al resultado | |
+| `--gps` | Copia la ubicación al resultado | |
 | `--sort-by-focus` | Averigua el orden de enfoque, para fotos desordenadas, y lo escribe | |
 | `--no-align` | No alinea las imágenes | |
 | `--no-crop` | No recorta al área común | |
@@ -115,13 +131,70 @@ En la app se puede elegir otro en la configuración. Se guarda como el idioma
 propio de la app en macOS, así que es el mismo ajuste que aparece en Idioma y
 región → Aplicaciones. La línea de comandos sigue siempre al sistema.
 
-## Imágenes de entrada
+## Formatos
 
-- Dos o más PNG de 8 o 16 bits, todos con el mismo tamaño y perfil de color.
-- La salida conserva la profundidad de bits y el perfil, sin conversiones.
+### Entrada
+
+| Tipo | Formatos |
+| --- | --- |
+| RAW de cámara | Todos los que revela macOS: DNG, Canon (CR2, CR3, CRW), Nikon (NEF, NRW), Sony (ARW, SRF, SR2), Fujifilm (RAF), Olympus (ORF), Panasonic (RW2), Pentax (PEF), Leica, Hasselblad, Phase One, Samsung, Kodak, Epson y otros |
+| Imagen | JPEG, PNG, TIFF, HEIC, HEIF, AVIF, JPEG XL, JPEG 2000, WebP, PSD, BMP, TGA, OpenEXR y Radiance HDR |
+
+No se leen GIF, iconos, texturas de videojuegos (KTX, DDS, ASTC, PVR), DICOM ni
+PICT: no son formatos fotográficos o no sirven para apilar.
+
+- Todas las fotos de una serie deben tener el mismo tamaño, profundidad y perfil
+  de color, y no se pueden mezclar RAW con otros formatos.
+- Se respeta la **orientación** de la cámara: la imagen se gira al leerla. Si la
+  marca cambia a mitad de serie (cámara apuntando hacia abajo), todas se giran
+  como la foto central por nombre.
+- La profundidad de bits y el perfil se conservan: 8 o 16 bits (10 bits, como en
+  HEIC, cuentan como 16) y el perfil RGB de cada archivo. Escala de grises, con
+  paleta y otros espacios pasan a sRGB; CMYK, OpenEXR, Radiance HDR y coma
+  flotante pasan a **Adobe RGB de 16 bits**, recortando lo que se sale del rango
+  (sin mapa de tonos). PQ y HLG se leen en su versión de rango estándar.
 - La transparencia se compone sobre negro.
 - Se ordenan por nombre, y ese orden debe ser el de enfoque, salvo que se active
   el orden automático.
+- De una **carpeta**, si hay dos o más RAW se usan solo los RAW (así no entran los
+  JPEG que la cámara guarda a su lado); si no, el formato más numeroso (a igualdad,
+  el que menos pierde). Se omiten los resultados guardados con el nombre
+  predeterminado (`stacked_a`, `apilado_c`…) y se indica cuántos archivos
+  quedaron fuera. Con archivos elegidos a mano en la línea de comandos se usan
+  tal cual, y la salida no puede sobrescribir ni una foto de la serie ni una
+  imagen que se quedó fuera.
+
+### RAW
+
+Cada RAW se revela con Core Image (el mismo revelado que Vista Previa y Fotos) a
+**Adobe RGB de 16 bits**, sin escalar. Para que el color no cambie de una foto a
+otra, el balance de blancos, el tono, el enfoque, la reducción de ruido y la
+corrección de lente se leen de la foto central por nombre y se aplican iguales a
+todas. Se usa la versión 8 del revelado cuando existe, porque las posteriores
+pueden descargar modelos de Apple. El resultado es repetible en un mismo sistema,
+pero puede cambiar al actualizar macOS, y no coincide con el de Lightroom.
+
+Que macOS liste una cámara no garantiza todos sus modos de compresión: si un
+archivo no se puede revelar, el error sugiere usar compresión sin pérdida.
+Un RAW dañado o cortado se revela hasta donde llegue, como en Vista Previa.
+
+### Salida
+
+| Formato | Extensión | Bits | Pérdida | Datos de la foto |
+| --- | --- | --- | --- | --- |
+| TIFF | `tif` | 8 o 16 | No | Sí |
+| PNG | `png` | 8 o 16 | No | Sí |
+| Photoshop | `psd` | 8 o 16 | No | Cámara, sin lugares |
+| JPEG | `jpg` | 8 | Sí | Sí |
+| HEIC | `heic` | 8 o 10 | Sí | Sí |
+| AVIF | `avif` | 8 o 10 | Sí | Sí |
+| JPEG 2000 | `jp2` | 8 | Sí | No |
+| OpenEXR | `exr` | coma flotante, sRGB lineal | No | No |
+
+El perfil de color se conserva en todos, salvo en OpenEXR, que guarda valores
+lineales (los colores fuera de sRGB se mantienen como valores extendidos). No se
+puede guardar RAW, WebP ni JPEG XL. El mapa de profundidad solo se guarda en PNG,
+TIFF o PSD, que conservan sus 16 bits. En AVIF, la calidad máxima se limita a 99.
 
 ## Cómo funciona
 
@@ -176,6 +249,13 @@ pero el alineado sí.
 
 El orden por enfoque añade unos 4,5 s y en A y B sube el pico a 3,3 GB.
 
+Con RAW (16 bits, revelado incluido), 16 NEF de 6048×4024 con el método A tardan
+unos 15 s y llegan a 3,0 GB; revelar una foto de 24 megapíxeles lleva unos 0,4 s.
+La app y la línea de comandos revelan por adelantado dos o tres fotos mientras
+procesan (tres con 16 GB de memoria o más). Una serie RAW de 16 bits gasta más
+memoria que la misma serie en 8 bits. Estas cifras salen de copias de un mismo
+archivo, que sirven para medir tiempo y memoria pero no la calidad del apilado.
+
 ## Limitaciones
 
 - El alineado es global. Con fotos a pulso hay **paralaje**: un objeto cercano se
@@ -187,6 +267,10 @@ El orden por enfoque añade unos 4,5 s y en A y B sube el pico a 3,3 GB.
 - El método C puede dar algo más de contraste y brillos que A y B, y deja más
   suaves las zonas desenfocadas. Sus parámetros también se ajustaron con la serie
   de 52 fotos de prueba.
+- El revelado RAW y el apilado se probaron con DNG sintéticos y con dos NEF de una
+  Nikon Z6 II, que no forman una serie de enfoque: el apilado de una serie RAW
+  real y los NEF «High Efficiency» de otras cámaras no están verificados.
+- Con RAW y 16 bits el gasto de memoria y tiempo es mayor que con 8 bits.
 - No hay retoque manual.
 
 ## Desarrollo
@@ -198,7 +282,7 @@ swift test
 Los textos van en el código, en parejas: `localized("English", "Español")`.
 
 ```
-Sources/FocusStackKit/    PNG, alineado, kernels Metal y métodos A, B y C
+Sources/FocusStackKit/    formatos y RAW, alineado, kernels Metal y métodos A, B y C
 Sources/focusstack/       línea de comandos
 Sources/FocusStackerApp/  app SwiftUI
 Tests/                    pruebas con imágenes sintéticas
