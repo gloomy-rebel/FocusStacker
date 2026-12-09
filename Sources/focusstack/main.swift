@@ -5,8 +5,8 @@ let usage = localized("""
 Usage: focusstack <folder | file.png ...> -o output.png [options]
 
   -o, --output <file>        output PNG (required)
-  -m, --method <a|b>         a: weighted average (default); b: depth map
-  -r, --radius <n>           radius of the sharpness measure, \(StackOptions.radiusRange) (default 8)
+  -m, --method <a|b|c>       a: weighted average (default); b: depth map; c: pyramid
+  -r, --radius <n>           radius of the sharpness measure, \(StackOptions.radiusRange) (default 8; not used by c)
   -s, --smoothing <n>        smoothing, \(StackOptions.smoothingRange) (default 4)
       --depth-map <file>     save the depth map (method b only)
       --sort-by-focus        find the focus order, for photos that are out of order
@@ -20,8 +20,8 @@ The images of a folder are sorted by name. That order must be the focus order
 Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
 
   -o, --output <archivo>     PNG de salida (obligatorio)
-  -m, --method <a|b>         a: media ponderada (por defecto); b: mapa de profundidad
-  -r, --radius <n>           radio de la medida de nitidez, \(StackOptions.radiusRange) (por defecto 8)
+  -m, --method <a|b|c>       a: media ponderada (por defecto); b: mapa de profundidad; c: pirámide
+  -r, --radius <n>           radio de la medida de nitidez, \(StackOptions.radiusRange) (por defecto 8; c no lo usa)
   -s, --smoothing <n>        suavizado, \(StackOptions.smoothingRange) (por defecto 4)
       --depth-map <archivo>  guarda el mapa de profundidad (solo método b)
       --sort-by-focus        averigua el orden de enfoque, para fotos desordenadas
@@ -71,7 +71,7 @@ func parse(_ raw: [String]) throws -> Arguments {
             let name = try value(for: argument)
             guard let method = StackMethod(rawValue: name.lowercased()) else {
                 throw StackError.invalidOption(localized(
-                    "Unknown method: “\(name)”. Use a or b.", "Método desconocido: «\(name)». Usa a o b."))
+                    "Unknown method: “\(name)”. Use a, b or c.", "Método desconocido: «\(name)». Usa a, b o c."))
             }
             arguments.options.method = method
         case "-r", "--radius":
