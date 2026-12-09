@@ -9,12 +9,13 @@ Usage: focusstack <folder | file.png ...> -o output.png [options]
   -r, --radius <n>           radius of the sharpness measure, \(StackOptions.radiusRange) (default 8)
   -s, --smoothing <n>        smoothing, \(StackOptions.smoothingRange) (default 4)
       --depth-map <file>     save the depth map (method b only)
+      --sort-by-focus        find the focus order, for photos that are out of order
       --no-align             do not align the images
       --no-crop              do not crop to the common area after aligning
   -h, --help                 show this help
 
 The images of a folder are sorted by name. That order must be the focus order
-(near to far or the other way round).
+(near to far or the other way round), unless you use --sort-by-focus.
 """, """
 Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
 
@@ -23,18 +24,20 @@ Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
   -r, --radius <n>           radio de la medida de nitidez, \(StackOptions.radiusRange) (por defecto 8)
   -s, --smoothing <n>        suavizado, \(StackOptions.smoothingRange) (por defecto 4)
       --depth-map <archivo>  guarda el mapa de profundidad (solo método b)
+      --sort-by-focus        averigua el orden de enfoque, para fotos desordenadas
       --no-align             no alinear las imágenes
       --no-crop              no recortar al área común tras alinear
   -h, --help                 muestra esta ayuda
 
 Las imágenes de una carpeta se ordenan por nombre. Ese orden debe ser el de
-enfoque (de cerca a lejos o al revés).
+enfoque (de cerca a lejos o al revés), salvo que uses --sort-by-focus.
 """)
 
 struct Arguments {
     var inputs: [String] = []
     var output: String?
     var depthMap: String?
+    var sortByFocus = false
     var options = StackOptions()
 }
 
@@ -77,6 +80,8 @@ func parse(_ raw: [String]) throws -> Arguments {
             arguments.options.smoothing = try number(for: argument)
         case "--depth-map":
             arguments.depthMap = try value(for: argument)
+        case "--sort-by-focus":
+            arguments.sortByFocus = true
         case "--no-align":
             arguments.options.align = false
         case "--no-crop":
@@ -145,7 +150,7 @@ do {
     let method = arguments.options.method.rawValue.uppercased()
     log(localized("\(inputs.count) images, method \(method)", "\(inputs.count) imágenes, método \(method)"))
 
-    let result = try stacker.stack(inputs, options: arguments.options, progress: { progress in
+    let report: FocusStacker.ProgressHandler = { progress in
         let finished = progress.completed == progress.total
         let line = "\(progress.stage.name) \(progress.completed)/\(progress.total)"
         if interactive {
@@ -153,7 +158,14 @@ do {
         } else if finished {
             log(line)
         }
-    })
+    }
+    var ordered = inputs
+    if arguments.sortByFocus {
+        ordered = try stacker.focusOrder(of: inputs, progress: report)
+        let names = ordered.map(\.lastPathComponent).joined(separator: " ")
+        log(localized("Focus order: \(names)", "Orden de enfoque: \(names)"))
+    }
+    let result = try stacker.stack(ordered, options: arguments.options, progress: report)
 
     try PNG.write(result.image, to: imageURL)
     if let depthURL, let depth = result.depthMap { try PNG.write(depth, to: depthURL) }

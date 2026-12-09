@@ -374,6 +374,37 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
     #expect(Previewer.grays(of: [[0, 0]], lastDepth: 51) == [0])
 }
 
+@Test func focusOrderIsFoundForShuffledFrames() throws {
+    // A tilted scene: eight stripes, each farther than the one before, so that a
+    // frame focused on one of them blurs the others more the farther they are.
+    let width = 320, height = 160, count = 8
+    let sharp = texture(width: width, height: height)
+    let blurred = (0..<count).map { $0 == 0 ? sharp : blur(sharp, width: width, height: height, radius: $0) }
+    let directory = try TemporaryDirectory()
+    // The name of the frame focused on each stripe, in focus order.
+    let names = [3, 7, 1, 5, 0, 6, 2, 4]
+    let inFocusOrder = try (0..<count).map { focused in
+        let pixels = sharp.indices.map { i in blurred[abs((i % width) * count / width - focused)][i] }
+        return try directory.write(raster(pixels, width: width, height: height), "\(names[focused]).png")
+    }
+
+    let stacker = try FocusStacker()
+    var steps = 0
+    let found = try stacker.focusOrder(of: PNG.sorted(inFocusOrder), progress: { _ in steps += 1 })
+    #expect(found.map(\.lastPathComponent) == inFocusOrder.map(\.lastPathComponent)
+            || found.map(\.lastPathComponent) == inFocusOrder.reversed().map(\.lastPathComponent))
+    #expect(steps == 2)
+    // Frames already in focus order are left as they are.
+    #expect(try stacker.focusOrder(of: inFocusOrder) == inFocusOrder)
+    #expect(try stacker.focusOrder(of: inFocusOrder.reversed()) == inFocusOrder.reversed())
+}
+
+@Test func focusOrderKeepsFramesItCannotTellApart() {
+    let blank = [[Float]](repeating: [Float](repeating: 0, count: 12), count: 5)
+    #expect(FocusOrder.order(of: blank) == [0, 1, 2, 3, 4])
+    #expect(FocusOrder.order(of: [[1, 2], [3, 4]]) == [0, 1])
+}
+
 @Test func languageCanBeChangedWhileRunning() {
     let original = Language.current
     defer { Language.current = original }

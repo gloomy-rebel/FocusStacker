@@ -6,6 +6,7 @@ import Observation
 @MainActor @Observable
 final class AppSettings {
     private static let animationKey = "animation"
+    private static let sortKey = "sortByFocus"
     /// The standard per-app language override of macOS. System Settings writes
     /// the same key, and AppKit reads it to draw its menus and dialogs.
     private static let languagesKey = "AppleLanguages"
@@ -20,10 +21,16 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(animation.rawValue, forKey: Self.animationKey) }
     }
 
+    /// Whether to find the focus order instead of trusting the file names.
+    var sortByFocus: Bool {
+        didSet { UserDefaults.standard.set(sortByFocus, forKey: Self.sortKey) }
+    }
+
     /// The language macOS draws its own menus and dialogs in until a restart.
     let launchLanguage = Language.current
 
     init() {
+        sortByFocus = UserDefaults.standard.bool(forKey: Self.sortKey)
         animation = UserDefaults.standard.string(forKey: Self.animationKey)
             .flatMap(PreviewStyle.init(rawValue:)) ?? .depthMap
         let own = Self.defaults(of: Bundle.main.bundleIdentifier)?[Self.languagesKey] as? [String]

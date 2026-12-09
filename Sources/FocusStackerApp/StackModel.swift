@@ -11,6 +11,8 @@ enum Preview: Hashable {
 
 @MainActor @Observable
 final class StackModel {
+    /// The photos, in the order they are processed: by name, or by focus after
+    /// a run that sorted them.
     private(set) var frames: [URL] = []
     var selectedFrame: URL? {
         didSet {
@@ -39,8 +41,10 @@ final class StackModel {
     }
     var errorMessage: String?
 
-    /// Alignment only depends on the frames, so it is reused between runs.
-    private var alignments: [FrameAlignment]?
+    private var framesByName: [URL] = []
+    /// Both only depend on the photos, so they are reused between runs.
+    private var framesByFocus: [URL]?
+    private var alignments: (frames: [URL], values: [FrameAlignment])?
     private var cancellation: CancellationFlag?
 
     var shownImage: CGImage? {
@@ -70,7 +74,9 @@ final class StackModel {
                 return url.pathExtension.lowercased() == "png" ? [url] : []
             }
             guard files.count >= 2 else { throw StackError.notEnoughFrames }
-            frames = PNG.sorted(files)
+            framesByName = PNG.sorted(files)
+            frames = framesByName
+            framesByFocus = nil
             alignments = nil
             result = nil
             resultImage = nil
@@ -109,32 +115,44 @@ final class StackModel {
         animation = settings.animation
         let flag = CancellationFlag()
         cancellation = flag
-        let frames = frames, options = options, cached = alignments, style = animation
+        let inputs = framesByName, sorts = settings.sortByFocus, knownOrder = framesByFocus
+        let options = options, cached = alignments, style = animation
+        if !sorts { frames = inputs }
         let started = Date()
 
         let (updates, continuation) = AsyncStream.makeStream(
             of: Update.self, bufferingPolicy: .bufferingNewest(1))
         let work = Task.detached(priority: .userInitiated) {
             defer { continuation.finish() }
+            let stacker = try FocusStacker()
+            var ordered = inputs
+            if sorts {
+                ordered = try knownOrder ?? stacker.focusOrder(
+                    of: inputs,
+                    progress: { continuation.yield(Update(frames: nil, progress: $0, snapshot: nil)) },
+                    isCancelled: { flag.isCancelled })
+            }
             // The engine delivers the preview of a frame just before its progress.
             var latest: Snapshot?
-            let output = try FocusStacker().stack(
-                frames, options: options, alignments: cached,
-                progress: { continuation.yield(Update(progress: $0, snapshot: latest)) },
+            let output = try stacker.stack(
+                ordered, options: options, alignments: cached?.frames == ordered ? cached?.values : nil,
+                progress: { continuation.yield(Update(frames: ordered, progress: $0, snapshot: latest)) },
                 isCancelled: { flag.isCancelled },
                 previewStyle: style,
                 preview: { latest = Snapshot($0) })
-            return Output(result: output, image: output.image.makeCGImage())
+            return Output(frames: ordered, result: output, image: output.image.makeCGImage())
         }
 
         Task {
             for await update in updates {
+                if let ordered = update.frames { use(ordered, sortedByFocus: sorts) }
                 progress = update.progress
                 snapshot = update.snapshot
             }
             do {
                 let output = try await work.value
-                if options.align { alignments = output.result.alignments }
+                use(output.frames, sortedByFocus: sorts)
+                if options.align { alignments = (output.frames, output.result.alignments) }
                 result = output.result.image
                 resultImage = output.image
                 preview = .result
@@ -144,6 +162,7 @@ final class StackModel {
                 status = {
                     String(format: localized("Method %@ · %d×%d · %.1f s", "Método %@ · %d×%d · %.1f s"),
                            method, width, height, seconds)
+                        + (sorts ? localized(" · sorted by focus", " · ordenadas por enfoque") : "")
                 }
             } catch StackError.cancelled {
                 status = { localized("Processing cancelled.", "Proceso cancelado.") }
@@ -156,6 +175,12 @@ final class StackModel {
             snapshot = nil
             cancellation = nil
         }
+    }
+
+    /// Shows the photos in the order being processed.
+    private func use(_ ordered: [URL], sortedByFocus: Bool) {
+        if sortedByFocus { framesByFocus = ordered }
+        if frames != ordered { frames = ordered }
     }
 
     func cancel() {
@@ -189,11 +214,14 @@ final class StackModel {
 }
 
 private struct Update: Sendable {
+    /// The photos in processing order, once it is known.
+    let frames: [URL]?
     let progress: StackProgress
     let snapshot: Snapshot?
 }
 
 private struct Output: @unchecked Sendable {
+    let frames: [URL]
     let result: StackResult
     let image: CGImage?
 }

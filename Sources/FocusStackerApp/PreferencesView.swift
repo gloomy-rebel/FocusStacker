@@ -34,9 +34,17 @@ struct PreferencesView: View {
                     "Applies from the next time you process. The final image is shown at the end.",
                     "Se aplica desde el siguiente proceso. Al terminar se muestra la imagen final."))
             }
+
+            Section {
+                Toggle(localized("Sort photos by focus", "Ordenar las fotos por enfoque"), isOn: $settings.sortByFocus)
+            } footer: {
+                footnote(localized(
+                    "For photos whose names do not follow the focus order. Takes a few seconds more the first time.",
+                    "Para fotos cuyos nombres no siguen el orden de enfoque. Tarda unos segundos más la primera vez."))
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 480, height: 290)
+        .frame(width: 480, height: 390)
     }
 
     private func footnote(_ text: String) -> some View {

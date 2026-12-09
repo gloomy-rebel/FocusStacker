@@ -48,11 +48,13 @@ public struct StackOptions: Equatable, Sendable {
 
 public struct StackProgress: Sendable {
     public enum Stage: Sendable {
+        case sorting
         case aligning
         case stacking
 
         public var name: String {
             switch self {
+            case .sorting: localized("Sorting", "Ordenando")
             case .aligning: localized("Aligning", "Alineando")
             case .stacking: localized("Stacking", "Apilando")
             }
@@ -84,6 +86,27 @@ public final class FocusStacker {
 
     public init() throws {
         metal = try MetalContext()
+    }
+
+    // MARK: - Focus order
+
+    /// The same frames arranged by focus distance, for when the order they come
+    /// in is not that one. `stack` and `alignment(of:)` need focus order.
+    public func focusOrder(
+        of frames: [URL],
+        progress: ProgressHandler = { _ in },
+        isCancelled: CancellationCheck = { false }
+    ) throws -> [URL] {
+        try validate(frames)
+        var signatures: [[Float]] = []
+        // A few photos at a time: decoding is what takes long, and each one is large.
+        for first in stride(from: 0, to: frames.count, by: 4) {
+            if isCancelled() { throw StackError.cancelled }
+            let batch = frames[first..<min(first + 4, frames.count)].map(PendingFrame.init)
+            signatures += try batch.map { FocusOrder.signature(of: try $0.wait()) }
+            progress(StackProgress(stage: .sorting, completed: signatures.count, total: frames.count))
+        }
+        return FocusOrder.order(of: signatures).map { frames[$0] }
     }
 
     // MARK: - Alignment
@@ -118,7 +141,7 @@ public final class FocusStacker {
 
     // MARK: - Stacking
 
-    /// Combines `frames`, given in focus order, into one image.
+    /// Combines `frames`, given in focus order (see `focusOrder`), into one image.
     ///
     /// Pass `alignments` from an earlier `alignment(of:)` call to skip that step.
     /// With `preview`, thumbnails in the given style are delivered after every
