@@ -8,6 +8,8 @@ public enum StackMethod: String, CaseIterable, Sendable {
     case weightedAverage = "a"
     /// Method B: a map of the sharpest frame per pixel drives the composition.
     case depthMap = "b"
+    /// Method C: the frames are fused band by band in a Laplacian pyramid.
+    case pyramid = "c"
 }
 
 public struct StackOptions: Equatable, Sendable {
@@ -16,8 +18,10 @@ public struct StackOptions: Equatable, Sendable {
 
     public var method: StackMethod
     /// Half size, in pixels, of the window used to measure sharpness.
+    /// Method C does not use it.
     public var radius: Int
-    /// How much the transitions between frames are softened.
+    /// How much the transitions between frames are softened. In method C, the
+    /// width of the window over which detail is compared.
     public var smoothing: Int
     public var align: Bool
     /// Crop to the area covered by every aligned frame.
@@ -170,6 +174,12 @@ public final class FocusStacker {
             ? Self.commonArea(width: info.width, height: info.height, transforms: applied.map(\.transform))
             : (x: 0, y: 0, width: info.width, height: info.height)
         let previewer = try preview.map { _ in try Previewer(metal: metal, info: info, area: area) }
+        if options.method == .pyramid {
+            return try stackByPyramid(
+                frames, info: info, options: options, alignments: applied, area: area,
+                progress: progress, isCancelled: isCancelled,
+                previewer: previewer, previewStyle: previewStyle, preview: preview)
+        }
 
         let session = try Session(metal: metal, info: info, options: options)
         // Noise is sampled at both ends and the middle of the stack; keep the noisiest.
@@ -290,6 +300,54 @@ public final class FocusStacker {
             depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
         return StackResult(image: result, depthMap: depthImage, alignments: applied)
+    }
+
+    /// Method C, which needs a single pass over the frames.
+    private func stackByPyramid(
+        _ frames: [URL], info: PNG.Info, options: StackOptions, alignments: [FrameAlignment],
+        area: (x: Int, y: Int, width: Int, height: Int),
+        progress: ProgressHandler, isCancelled: CancellationCheck,
+        previewer: Previewer?, previewStyle: PreviewStyle, preview: PreviewHandler?
+    ) throws -> StackResult {
+        let session = try Session(metal: metal, info: info, options: options)
+        let fusion = try PyramidFusion(session: session, smoothing: options.smoothing)
+        // Noise is sampled at both ends and the middle of the stack, as in A and B.
+        for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
+            try fusion.measureNoise(of: PNG.load(url))
+        }
+        let peaks = preview != nil && previewStyle == .depthMap
+            ? try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
+            : nil
+
+        try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+            session.upload(frame)
+            try metal.run { encoder in
+                try session.warp(alignments[index], encoder)
+                try fusion.add(frame: index, encoder)
+                if let peaks { try fusion.trackSharpest(frame: index, peaks: peaks, encoder) }
+            }
+            if let preview, let previewer {
+                let canvas: RasterImage
+                if let peaks {
+                    canvas = try previewer.depthImage(
+                        ofPeaks: peaks, floatsPerPixel: 2, frameCount: frames.count,
+                        minimumFocus: fusion.minimumFocus)
+                } else {
+                    try metal.run { try fusion.collapse($0) }
+                    canvas = try previewer.image(of: fusion.output)
+                }
+                preview(StackPreview(
+                    stage: .stacking, frameIndex: index,
+                    frame: try previewer.image(of: session.warped), canvas: canvas))
+            }
+            progress(StackProgress(stage: .stacking, completed: index + 1, total: frames.count))
+        }
+
+        try metal.run { try fusion.collapse($0) }
+        let image = session.image(from: fusion.output)
+        return StackResult(
+            image: image.cropped(x: area.x, y: area.y, width: area.width, height: area.height),
+            depthMap: nil, alignments: alignments)
     }
 
     // MARK: - Input

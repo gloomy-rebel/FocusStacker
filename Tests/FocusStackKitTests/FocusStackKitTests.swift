@@ -198,7 +198,7 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
 
 /// Three frames, each sharp in one vertical third and blurred elsewhere.
 @Test(arguments: StackMethod.allCases)
-func bothMethodsRecoverASharpImage(method: StackMethod) throws {
+func everyMethodRecoversASharpImage(method: StackMethod) throws {
     let width = 240, height = 160
     let sharp = texture(width: width, height: height)
     let soft = blur(sharp, width: width, height: height, radius: 4)
@@ -227,6 +227,8 @@ func bothMethodsRecoverASharpImage(method: StackMethod) throws {
             let value = Double(values[80 * width + band * 80 + 40]) / 65535
             #expect(abs(value - expected) < 0.1, "band \(band): \(value)")
         }
+    } else {
+        #expect(result.depthMap == nil)
     }
 }
 
@@ -299,8 +301,9 @@ func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
     let watched = try FocusStacker().stack(frames, options: options, preview: { previews.append($0) })
 
     #expect(watched.image.data == plain.image.data)
-    // One preview per frame and pass: alignment, then two stacking passes.
-    #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: 3).flatMap { $0 })
+    // One preview per frame and pass: alignment, then the stacking passes.
+    let passes = method == .pyramid ? 2 : 3
+    #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: passes).flatMap { $0 })
     #expect(previews.prefix(3).allSatisfy { $0.stage == .aligning && $0.canvas == nil })
     // Images this small are not reduced, so the last composite is the result.
     let last = try #require(previews.last?.canvas)
@@ -341,7 +344,7 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
         preview: { if let canvas = $0.canvas { canvases.append(canvas) } })
 
     #expect(watched.image.data == plain.image.data)
-    #expect(canvases.count == 6)
+    #expect(canvases.count == (method == .pyramid ? 3 : 6))
     /// Mean gray, from 0 to 1, well inside one third of a canvas.
     func shade(_ canvas: RasterImage, band: Int) -> Double {
         var sum = 0, count = 0
@@ -415,11 +418,121 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
     #expect(StackError.cancelled.errorDescription == "Processing cancelled.")
 }
 
-@Test func stackingCanBeCancelled() throws {
+@Test(arguments: StackMethod.allCases)
+func stackingCanBeCancelled(method: StackMethod) throws {
     let directory = try TemporaryDirectory()
     let image = raster(texture(width: 64, height: 48), width: 64, height: 48)
     let frames = [try directory.write(image, "a.png"), try directory.write(image, "b.png")]
     #expect(throws: StackError.cancelled) {
-        try FocusStacker().stack(frames, options: StackOptions(align: false), isCancelled: { true })
+        try FocusStacker().stack(frames, options: StackOptions(method: method, align: false), isCancelled: { true })
     }
+}
+
+// MARK: - Method C
+
+/// Colored detail, so that mixing up channels would show.
+func colorRaster(width: Int, height: Int, bits: Int, space: CFString) -> RasterImage {
+    let channels = [1, 2, 3].map { texture(width: width, height: height, seed: UInt64($0)) }
+    let values: [Float] = (0..<width * height).flatMap { i -> [Float] in
+        [channels[0][i], channels[1][i], channels[2][i], 1]
+    }
+    let data = bits == 8
+        ? Data(values.map { UInt8(($0 * 255).rounded()) })
+        : values.map { UInt16(($0 * 65535).rounded()) }.withUnsafeBytes { Data($0) }
+    return RasterImage(width: width, height: height, bitsPerComponent: bits, channels: 4,
+                       colorSpace: CGColorSpace(name: space)!, data: data)
+}
+
+/// The color components of an image, ignoring the padding channel.
+func components(_ image: RasterImage) -> [Int] {
+    let values: [Int] = image.bitsPerComponent == 8
+        ? image.data.map(Int.init)
+        : image.data.withUnsafeBytes { $0.bindMemory(to: UInt16.self).map(Int.init) }
+    return values.indices.filter { $0 % 4 != 3 }.map { values[$0] }
+}
+
+/// Splitting into bands and adding them back must not change anything.
+@Test(arguments: [(8, 131, 97), (16, 131, 97), (8, 17, 11)])
+func pyramidOfIdenticalFramesReturnsThem(bits: Int, width: Int, height: Int) throws {
+    let directory = try TemporaryDirectory()
+    let image = colorRaster(width: width, height: height, bits: bits, space: CGColorSpace.adobeRGB1998)
+    let frames = try (0..<3).map { try directory.write(image, "\($0).png") }
+    let original = components(try PNG.load(frames[0]))
+
+    for smoothing in [0, 32] {
+        let result = try FocusStacker().stack(
+            frames, options: StackOptions(method: .pyramid, smoothing: smoothing, align: false))
+        #expect(result.image.width == width && result.image.height == height)
+        #expect(result.image.bitsPerComponent == bits)
+        let difference = zip(components(result.image), original).map { abs($0 - $1) }.max() ?? .max
+        #expect(difference <= 1, "smoothing \(smoothing): \(difference)")
+    }
+}
+
+@Test func pyramidIgnoresTheRadiusAndTheFrameOrder() throws {
+    let width = 240, height = 160
+    let sharp = texture(width: width, height: height)
+    let soft = blur(sharp, width: width, height: height, radius: 4)
+    let directory = try TemporaryDirectory()
+    let frames = try (0..<3).map { band in
+        let pixels = sharp.indices.map { ($0 % width) / (width / 3) == band ? sharp[$0] : soft[$0] }
+        return try directory.write(raster(pixels, width: width, height: height), "\(band).png")
+    }
+    func fuse(_ frames: [URL], radius: Int) throws -> RasterImage {
+        try FocusStacker().stack(frames, options: StackOptions(method: .pyramid, radius: radius, align: false)).image
+    }
+
+    let reference = try fuse(frames, radius: 1)
+    #expect(try fuse(frames, radius: 64).data == reference.data)
+    // The noise is sampled from both ends and the middle, which are the same
+    // frames in any order here.
+    let shuffled = try fuse([frames[2], frames[0], frames[1]], radius: 1)
+    let difference = zip(components(shuffled), components(reference)).map { abs($0 - $1) }.max() ?? .max
+    #expect(difference <= 1)
+}
+
+/// With nothing to choose between, the frames are averaged rather than the
+/// noisiest value taken, which would add grain.
+@Test func pyramidReducesNoiseInPlainAreas() throws {
+    let width = 320, height = 240
+    let directory = try TemporaryDirectory()
+    var generator = Generator(state: 5)
+    let frames = try (0..<8).map { index in
+        let pixels = (0..<width * height).map { _ in 0.5 + Float.random(in: -0.04...0.04, using: &generator) }
+        return try directory.write(raster(pixels, width: width, height: height), "\(index).png")
+    }
+    func deviation(_ image: RasterImage) -> Double {
+        let values = components(image).map(Double.init)
+        let mean = values.reduce(0, +) / Double(values.count)
+        return (values.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(values.count)).squareRoot()
+    }
+
+    let result = try FocusStacker().stack(frames, options: StackOptions(method: .pyramid, align: false))
+    #expect(deviation(result.image) < 0.7 * deviation(try PNG.load(frames[0])))
+}
+
+/// A shifted frame has no data along one side, where alignment repeats its edge
+/// pixels as streaks. They must not be taken as detail.
+@Test func pyramidIgnoresPixelsWithoutData() throws {
+    let width = 320, height = 240, margin = 48
+    let wide = width + 2 * margin
+    let scene = texture(width: wide, height: height + 2 * margin)
+    // The part of the scene seen by a frame shifted by (dx, dy).
+    func view(_ dx: Int, _ dy: Int) -> [Float] {
+        (0..<width * height).map { i in
+            scene[(i / width + margin - dy) * wide + i % width + margin - dx]
+        }
+    }
+    let shifts = [(37, 0), (0, 0), (0, -23)]
+    let directory = try TemporaryDirectory()
+    let frames = try shifts.enumerated().map { index, shift in
+        try directory.write(raster(view(shift.0, shift.1), width: width, height: height), "\(index).png")
+    }
+    let alignments = shifts.map {
+        FrameAlignment(transform: SimilarityTransform(tx: Double($0.0), ty: Double($0.1)))
+    }
+
+    let result = try FocusStacker().stack(
+        frames, options: StackOptions(method: .pyramid, crop: false), alignments: alignments)
+    #expect(meanError(result.image, view(0, 0), margin: 0) < 0.005)
 }

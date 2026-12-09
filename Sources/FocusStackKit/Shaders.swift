@@ -340,6 +340,153 @@ kernel void accumulateByDepth(texture2d<float, access::read> color [[texture(0)]
     sums[gid.y * color.get_width() + gid.x] += float4(c.rgb * weight, weight);
 }
 
+// MARK: - Method C: pyramid
+
+static float lumaOf(float3 color) {
+    return dot(color, float3(0.25f, 0.65f, 0.1f));
+}
+
+// Halves a level with a 5x5 binomial filter. Pixel x of the result is centered
+// on pixel 2x of the source.
+kernel void pyramidReduce(texture2d<float, access::read> fine [[texture(0)]],
+                          texture2d<float, access::write> coarse [[texture(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    int2 size = int2(fine.get_width(), fine.get_height());
+    const float k[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
+    float4 sum = 0.0f;
+    for (int j = -2; j <= 2; j++) {
+        for (int i = -2; i <= 2; i++) {
+            sum += k[i + 2] * k[j + 2] * fine.read(clamped(int2(gid) * 2 + int2(i, j), size));
+        }
+    }
+    coarse.write(sum, gid);
+}
+
+// The value that a halved level takes at a pixel of the finer one. A band is what
+// this leaves out, so adding it back restores the finer level exactly.
+static float4 expandAt(texture2d<float, access::read> coarse, uint2 gid) {
+    int2 size = int2(coarse.get_width(), coarse.get_height());
+    int2 middle = int2(gid / 2);
+    float3 wx = (gid.x & 1) ? float3(0.0f, 0.5f, 0.5f) : float3(0.125f, 0.75f, 0.125f);
+    float3 wy = (gid.y & 1) ? float3(0.0f, 0.5f, 0.5f) : float3(0.125f, 0.75f, 0.125f);
+    float4 sum = 0.0f;
+    for (int j = 0; j < 3; j++) {
+        for (int i = 0; i < 3; i++) {
+            sum += wx[i] * wy[j] * coarse.read(clamped(middle + int2(i - 1, j - 1), size));
+        }
+    }
+    return sum;
+}
+
+// Squared luma of a band: how much detail the frame has there. Alpha is below 1
+// where the level includes pixels without data.
+kernel void bandEnergy(texture2d<float, access::read> fine [[texture(0)]],
+                       texture2d<float, access::read> coarse [[texture(1)]],
+                       texture2d<float, access::write> energy [[texture(2)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    float4 color = fine.read(gid);
+    float d = lumaOf(color.rgb - expandAt(coarse, gid).rgb);
+    energy.write(color.a < 0.999f ? 0.0f : d * d, gid);
+}
+
+// Averages a band with weights (activity / best activity so far)^exponent, as
+// `accumulateByFocus` does. `limits` holds the activity that is only noise and
+// the weight that every frame keeps.
+kernel void accumulateBand(texture2d<float, access::read> fine [[texture(0)]],
+                           texture2d<float, access::read> coarse [[texture(1)]],
+                           texture2d<float, access::read> activity [[texture(2)]],
+                           device float4 *sums [[buffer(0)]],
+                           device float *best [[buffer(1)]],
+                           constant float2 &limits [[buffer(2)]],
+                           constant float &exponent [[buffer(3)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    float4 color = fine.read(gid);
+    float valid = saturate(2.0f * color.a - 1.0f);
+    float a = (max(activity.read(gid).r - limits.x, 0.0f) + limits.y) * valid;
+    if (a <= 0.0f) { return; }
+    uint i = gid.y * fine.get_width() + gid.x;
+    float weight = 1.0f;
+    if (a > best[i]) {
+        sums[i] *= powr(best[i] / a, exponent);
+        best[i] = a;
+    } else {
+        weight = powr(a / best[i], exponent);
+    }
+    sums[i] += float4((color.rgb - expandAt(coarse, gid).rgb) * weight, weight);
+}
+
+// The low frequencies are a plain average of the frames that have data.
+kernel void accumulateBase(texture2d<float, access::read> level [[texture(0)]],
+                           device float4 *sums [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    float4 color = level.read(gid);
+    float weight = saturate(2.0f * color.a - 1.0f) + 1e-6f;
+    sums[gid.y * level.get_width() + gid.x] += float4(color.rgb * weight, weight);
+}
+
+// Darkest and brightest luma of every pixel.
+kernel void accumulateEnvelope(texture2d<float, access::read> color [[texture(0)]],
+                               device float2 *range [[buffer(0)]],
+                               constant int &frame [[buffer(1)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+    uint i = gid.y * color.get_width() + gid.x;
+    if (frame == 0) { range[i] = float2(1.0f, 0.0f); }
+    float4 c = color.read(gid);
+    if (c.a <= 0.5f) { return; }
+    float y = lumaOf(c.rgb);
+    range[i] = float2(min(range[i].x, y), max(range[i].y, y));
+}
+
+kernel void collapseBand(texture2d<float, access::read> coarse [[texture(0)]],
+                         texture2d<float, access::write> target [[texture(1)]],
+                         device const float4 *sums [[buffer(0)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    float4 s = sums[gid.y * target.get_width() + gid.x];
+    float3 band = s.w > 0.0f ? s.rgb / s.w : float3(0.0f);
+    target.write(float4(band + expandAt(coarse, gid).rgb, 1.0f), gid);
+}
+
+// The last step. Adding bands of different frames can overshoot, which shows as
+// extra contrast and glare, so no pixel gets darker or brighter than it was in
+// some frame.
+kernel void collapseFinest(texture2d<float, access::read> coarse [[texture(0)]],
+                           texture2d<float, access::write> target [[texture(1)]],
+                           device const float4 *sums [[buffer(0)]],
+                           device const float2 *range [[buffer(1)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    uint i = gid.y * target.get_width() + gid.x;
+    float4 s = sums[i];
+    float3 c = (s.w > 0.0f ? s.rgb / s.w : float3(0.0f)) + expandAt(coarse, gid).rgb;
+    float2 limits = range[i];
+    if (limits.x <= limits.y) {
+        float y = lumaOf(c);
+        c += clamp(y, limits.x, limits.y) - y;
+    }
+    target.write(float4(saturate(c), 1.0f), gid);
+}
+
+// For the depth map animation, from the activity of the three finest levels,
+// weighted like the scales of `combineScales`.
+kernel void trackSharpest(texture2d<float, access::read> fine [[texture(0)]],
+                          texture2d<float, access::sample> medium [[texture(1)]],
+                          texture2d<float, access::sample> coarse [[texture(2)]],
+                          device float2 *peaks [[buffer(0)]],
+                          constant float3 &threshold [[buffer(1)]],
+                          constant int &frame [[buffer(2)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    constexpr sampler linear(coord::pixel, filter::linear, address::clamp_to_edge);
+    float2 p = float2(gid);
+    float value = max(fine.read(gid).r - threshold.x, 0.0f)
+        + 0.1f * max(medium.sample(linear, p / 2.0f + 0.5f).r - threshold.y, 0.0f)
+        + 0.01f * max(coarse.sample(linear, p / 4.0f + 0.5f).r - threshold.z, 0.0f);
+    uint i = gid.y * fine.get_width() + gid.x;
+    if (frame == 0) {
+        peaks[i] = float2(value, 0.0f);
+    } else if (value > peaks[i].x) {
+        peaks[i] = float2(value, float(frame));
+    }
+}
+
 // MARK: - Previews
 
 // The area of the full size image shown by a thumbnail, and the number of full
