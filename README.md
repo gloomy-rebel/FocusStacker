@@ -6,8 +6,8 @@ Focus stacking en macOS con Swift y Metal, sin librerías de terceros. Combina
 varias fotos de una misma escena, cada una enfocada a una distancia distinta, en
 una sola imagen nítida. Entrada y salida solo en **PNG**.
 
-Implementa dos métodos inspirados en los A y B de Helicon Focus. Son
-implementaciones propias: el algoritmo de Helicon es propietario.
+Implementa tres métodos inspirados en los A, B y C de Helicon Focus. Son
+implementaciones propias: los algoritmos de Helicon son propietarios.
 
 ## Requisitos
 
@@ -25,7 +25,7 @@ open "build/Focus Stacker.app"
 ```
 
 1. Abre una carpeta con **Abrir** (*Open*, ⌘O) o arrástrala a la ventana.
-2. Elige el método y ajusta radio y suavizado.
+2. Elige el método y ajusta radio y suavizado (el método C no usa el radio).
 3. Pulsa **Procesar** (*Process*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
 5. Guárdalo con **Guardar PNG…** (*Save PNG…*, ⌘S).
@@ -42,16 +42,18 @@ terminar aparece la **imagen final**.
   fotos) al blanco (últimas). Los tonos se reparten entre las profundidades que
   hay en pantalla, según la superficie que ocupan, para que se distingan aunque
   sean cercanas; por eso las zonas ya encontradas se oscurecen cuando aparecen
-  otras posteriores. Al acabar la primera pasada se ve el mapa definitivo, ya
-  relleno y suavizado.
+  otras posteriores. En A y B, al acabar la primera pasada se ve el mapa
+  definitivo, ya relleno y suavizado. C tiene una sola pasada y muestra solo lo
+  que se va encontrando.
 - **Resultado en curso:** la imagen tal como va quedando. La primera pasada
   enseña la media ponderada (método A) o, en cada píxel, la foto más nítida hasta
   el momento (método B); la segunda lo va sustituyendo por la composición final.
   En A, los halos y manchas del fondo que se vean en la primera pasada
-  desaparecen en la segunda.
+  desaparecen en la segunda. En C se ve directamente la fusión de las fotos
+  incorporadas.
 
-Durante el alineado solo cambia la foto. La animación añade menos de un segundo
-con las fotos de prueba y no cambia el resultado.
+Durante el alineado solo cambia la foto. La animación añade, con las fotos de
+prueba, menos de un segundo en A y B y unos dos en C, y no cambia el resultado.
 
 El orden y el alineado se calculan una vez por carpeta, así que probar otros
 parámetros es bastante más rápido.
@@ -88,11 +90,15 @@ swift build -c release
 .build/release/focusstack ~/Desktop/focus_stacking_test_images -m b -o output/metodo_b.png --depth-map output/profundidad_b.png
 ```
 
+```bash
+.build/release/focusstack ~/Desktop/focus_stacking_test_images -m c -o output/metodo_c.png
+```
+
 | Opción | Efecto | Por defecto |
 | --- | --- | --- |
 | `-o`, `--output` | PNG de salida (obligatorio) | |
-| `-m`, `--method` | `a`: media ponderada; `b`: mapa de profundidad | `a` |
-| `-r`, `--radius` | Área en la que se mide la nitidez (1 a 64) | 8 |
+| `-m`, `--method` | `a`: media ponderada; `b`: mapa de profundidad; `c`: pirámide | `a` |
+| `-r`, `--radius` | Área en la que se mide la nitidez (1 a 64); C no la usa | 8 |
 | `-s`, `--smoothing` | Suavizado de las transiciones (0 a 32) | 4 |
 | `--depth-map` | Guarda el mapa de profundidad (solo método b) | |
 | `--sort-by-focus` | Averigua el orden de enfoque, para fotos desordenadas, y lo escribe | |
@@ -128,7 +134,7 @@ posible. De los dos sentidos válidos se elige el más parecido al orden recibid
 entre fotos consecutivas, dando más peso a las zonas enfocadas, y lleva todas a
 la geometría de la foto central. Después recorta al área que cubren todas.
 
-**Medida de nitidez** (común a los dos métodos). Laplaciano modificado de la
+**Medida de nitidez** (métodos A y B). Laplaciano modificado de la
 luminancia, promediado en una ventana de `radius` píxeles. Se mide a tamaño
 completo, a 1/4 y a 1/16, descontando el ruido estimado, para que las zonas
 suaves o lejanas también tengan una señal útil.
@@ -145,8 +151,18 @@ sin detalle a partir de las fiables y compone la imagen a partir de las dos foto
 que indica el mapa. En el mapa exportado, negro es la primera foto y blanco la
 última.
 
-Se diferencian donde hay detalle: A promedia varias fotos y B usa como mucho dos
-por píxel.
+A y B se diferencian donde hay detalle: A promedia varias fotos y B usa como
+mucho dos por píxel.
+
+**Método C, pirámide.** Separa cada foto en capas de detalle, de la más fina a las
+frecuencias bajas (pirámide laplaciana), y en cada capa se queda con lo que
+aportan las fotos con más detalle en ese punto. Las zonas lisas siguen al detalle
+que tienen alrededor, para no dejar halos, y donde ninguna foto destaca se
+promedian. Después recompone la imagen y limita el brillo de cada píxel al que
+tuvo en alguna foto. El **suavizado** cambia el tamaño de la zona en la que se
+compara el detalle: menos, más nítido; más, transiciones más uniformes. No usa el
+radio ni genera mapa de profundidad. La fusión no depende del orden de las fotos,
+pero el alineado sí.
 
 ## Rendimiento
 
@@ -156,8 +172,9 @@ por píxel.
 | --- | --- | --- |
 | A | unos 23 s | 3,0 GB |
 | B | unos 22 s | 3,0 GB |
+| C | unos 16 s | 2,1 GB (2,6 GB con la animación del mapa) |
 
-El orden por enfoque añade unos 4,5 s y sube el pico a 3,3 GB.
+El orden por enfoque añade unos 4,5 s y en A y B sube el pico a 3,3 GB.
 
 ## Limitaciones
 
@@ -167,7 +184,10 @@ El orden por enfoque añade unos 4,5 s y sube el pico a 3,3 GB.
 - El orden por enfoque **puede fallar** con muy poca textura, saltos grandes de
   enfoque o escenas con movimiento. Sus parámetros se ajustaron con la serie de 52
   fotos de prueba, así que con otras conviene revisar la lista resultante.
-- No hay retoque manual ni método C (pirámide).
+- El método C puede dar algo más de contraste y brillos que A y B, y deja más
+  suaves las zonas desenfocadas. Sus parámetros también se ajustaron con la serie
+  de 52 fotos de prueba.
+- No hay retoque manual.
 
 ## Desarrollo
 
@@ -178,7 +198,7 @@ swift test
 Los textos van en el código, en parejas: `localized("English", "Español")`.
 
 ```
-Sources/FocusStackKit/    PNG, alineado, kernels Metal y métodos A y B
+Sources/FocusStackKit/    PNG, alineado, kernels Metal y métodos A, B y C
 Sources/focusstack/       línea de comandos
 Sources/FocusStackerApp/  app SwiftUI
 Tests/                    pruebas con imágenes sintéticas
