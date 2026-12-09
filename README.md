@@ -415,9 +415,6 @@ the same series at 8 bits. Alignment is included in these times.
 
 ## ⚠️ Limitations
 
-> [!WARNING]
-> Worth knowing before trusting the result blindly.
-
 - Alignment is global. With handheld photos there is **parallax**: a nearby object
   moves relative to the background and halos or blotches may appear next to its
   edges. With a tripod or a focus rail it improves a lot.
