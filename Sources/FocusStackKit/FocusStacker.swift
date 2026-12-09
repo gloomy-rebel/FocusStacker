@@ -480,18 +480,21 @@ final class Session {
             try warp(.identity, encoder)
             try measureLevels(encoder)
         }
-        func percentile(_ texture: MTLTexture) -> Float {
-            let width = texture.width, height = texture.height
-            var values = [Float](repeating: 0, count: width * height)
-            values.withUnsafeMutableBytes { bytes in
-                texture.getBytes(bytes.baseAddress!, bytesPerRow: width * MemoryLayout<Float>.stride,
-                                 from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
-            }
-            var sample = stride(from: 0, to: values.count, by: max(1, values.count / 200_000)).map { values[$0] }
-            sample.sort()
-            return max(sample[sample.count / 5], 1e-9)
+        return SIMD3(Self.floorValue(of: fine), Self.floorValue(of: medium.energy), Self.floorValue(of: coarse.energy))
+    }
+
+    /// A low percentile of a single channel float texture: what its featureless
+    /// areas measure.
+    static func floorValue(of texture: MTLTexture) -> Float {
+        let width = texture.width, height = texture.height
+        var values = [Float](repeating: 0, count: width * height)
+        values.withUnsafeMutableBytes { bytes in
+            texture.getBytes(bytes.baseAddress!, bytesPerRow: width * MemoryLayout<Float>.stride,
+                             from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
         }
-        return SIMD3(percentile(fine), percentile(medium.energy), percentile(coarse.energy))
+        var sample = stride(from: 0, to: values.count, by: max(1, values.count / 200_000)).map { values[$0] }
+        sample.sort()
+        return max(sample[sample.count / 5], 1e-9)
     }
 
     /// Leaves the sharpness of `warped` in `focus`.
@@ -566,6 +569,12 @@ final class Session {
         try metal.run { encoder in
             try encoder.dispatch("resolveSums", width: w, height: h, textures: [output], buffers: [sums])
         }
+        return image(from: output)
+    }
+
+    /// Reads back a full size texture of the same format as the frames.
+    func image(from output: MTLTexture) -> RasterImage {
+        let w = info.width, h = info.height
         let bytesPerRow = w * 4 * info.bitsPerComponent / 8
         var data = Data(count: bytesPerRow * h)
         data.withUnsafeMutableBytes { bytes in
