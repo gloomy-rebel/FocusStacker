@@ -7,10 +7,12 @@ let package = Package(
     products: [
         .library(name: "FocusStackKit", targets: ["FocusStackKit"]),
         .executable(name: "focusstack", targets: ["focusstack"]),
+        .executable(name: "FocusStackerApp", targets: ["FocusStackerApp"]),
     ],
     targets: [
         .target(name: "FocusStackKit"),
         .executableTarget(name: "focusstack", dependencies: ["FocusStackKit"]),
+        .executableTarget(name: "FocusStackerApp", dependencies: ["FocusStackKit"]),
         .testTarget(name: "FocusStackKitTests", dependencies: ["FocusStackKit"]),
     ]
 )
