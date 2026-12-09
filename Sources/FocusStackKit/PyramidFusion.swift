@@ -1,17 +1,16 @@
 import Metal
 
-/// Method C: every frame is split into a Laplacian pyramid, each band keeps the
-/// detail of the frames that are most active there, and the result is rebuilt
-/// from those bands. Frames are added one at a time, so memory does not grow with
-/// their number and their order does not matter.
+/// Method C: every frame is split into a Laplacian pyramid, each band and the
+/// low frequencies under them keep what the most active frames have there, and the
+/// result is rebuilt from those. Frames are added one at a time, so memory does
+/// not grow with their number and their order does not matter.
 final class PyramidFusion {
-    private static let maximumBands = 5
+    /// With fewer, the low frequencies are decided too locally and leave blotches.
+    private static let maximumBands = 7
     /// Finer levels measure their own activity. Coarser ones inherit it, so that a
     /// frame only wins a wide band where it also has finer detail: the glow of a
     /// defocused subject would otherwise count as detail and leave halos.
     private static let measuredLevels = 3
-    /// How strongly the weights favor the most active frame.
-    private static let weightExponent: Float = 4
     /// Activity below this many times the noise counts as none.
     private static let noiseMargin: Float = 2
     /// Weight, relative to the noise, that every frame keeps. Where nothing stands
@@ -31,9 +30,13 @@ final class PyramidFusion {
 
     private let session: Session
     private var bands: [Band] = []
-    /// The coarsest level, below the last band: the low frequencies, averaged.
+    /// The coarsest level, below the last band: the low frequencies.
     private let residual: MTLTexture
+    /// Activity of the residual and of ever smaller levels down to one pixel, so
+    /// that detail reaches every part of the image.
+    private var widest: [MTLTexture] = []
     private let residualSums: MTLBuffer
+    private let residualBest: MTLBuffer
     /// Darkest and brightest luma of every pixel among the frames.
     private let envelope: MTLBuffer
     /// The fused image, written by `collapse`.
@@ -68,6 +71,13 @@ final class PyramidFusion {
         }
         residual = color
         residualSums = try metal.makeBuffer(length: width * height * MemoryLayout<SIMD4<Float>>.stride)
+        residualBest = try metal.makeBuffer(length: width * height * float)
+        widest = [try metal.makeTexture(.r32Float, width: width, height: height)]
+        while width > 1 || height > 1 {
+            width = (width + 1) / 2
+            height = (height + 1) / 2
+            widest.append(try metal.makeTexture(.r32Float, width: width, height: height))
+        }
         noise = Array(repeating: 0, count: min(count, Self.measuredLevels))
         window = Session.gaussian(sigma: 0.5 + Float(smoothing) / 8)
     }
@@ -89,15 +99,35 @@ final class PyramidFusion {
 
     private func measureActivity(level: Int, _ encoder: MetalContext.Encoder) throws {
         let band = bands[level]
-        let width = band.activity.width, height = band.activity.height
-        guard level < Self.measuredLevels else {
-            try reduce(bands[level - 1].activity, into: band.activity, encoder)
-            return
-        }
         try encoder.dispatch(
-            "bandEnergy", width: width, height: height,
+            "bandEnergy", width: band.activity.width, height: band.activity.height,
             textures: [band.color, coarser(than: level), band.activity])
         try session.filter(band.activity, into: band.activity, weights: window, scratch: band.scratch, encoder)
+    }
+
+    /// Measures the activity of every level and then, from the coarsest to the
+    /// finest, adds to each the activity around it.
+    private func spreadDetail(_ encoder: MetalContext.Encoder) throws {
+        for level in noise.indices {
+            try measureActivity(level: level, encoder)
+        }
+        for level in noise.indices {
+            let activity = bands[level].activity
+            // The coarsest measured level is reduced below, so threshold it first.
+            try encoder.dispatch(
+                "thresholdActivity", width: activity.width, height: activity.height, textures: [activity]
+            ) { $0.setValue(Self.noiseMargin * noise[level], index: 0) }
+        }
+        let activities = bands.map(\.activity) + widest
+        for level in noise.count..<activities.count {
+            try reduce(activities[level - 1], into: activities[level], encoder)
+        }
+        for level in stride(from: activities.count - 2, through: 0, by: -1) {
+            let activity = activities[level]
+            try encoder.dispatch(
+                "spreadActivity", width: activity.width, height: activity.height,
+                textures: [activity, activities[level + 1]])
+        }
     }
 
     /// Samples the noise of one frame, keeping the highest seen at each level.
@@ -121,37 +151,32 @@ final class PyramidFusion {
             textures: [session.warped], buffers: [envelope]
         ) { $0.setValue(Int32(index), index: 1) }
 
-        for (level, band) in bands.enumerated() {
-            try measureActivity(level: level, encoder)
-            let floor = noise[min(level, noise.count - 1)]
+        try spreadDetail(encoder)
+
+        for (index, band) in bands.enumerated() {
             try encoder.dispatch(
                 "accumulateBand", width: band.color.width, height: band.color.height,
-                textures: [band.color, coarser(than: level), band.activity], buffers: [band.sums, band.best]
-            ) { compute in
-                compute.setValue(SIMD2(Self.noiseMargin * floor, Self.noiseWeight * floor), index: 2)
-                compute.setValue(Self.weightExponent, index: 3)
-            }
+                textures: [band.color, coarser(than: index), band.activity], buffers: [band.sums, band.best]
+            ) { $0.setValue(Self.noiseWeight * noiseLevel(of: index), index: 2) }
         }
         try encoder.dispatch(
             "accumulateBase", width: residual.width, height: residual.height,
-            textures: [residual], buffers: [residualSums])
+            textures: [residual, widest[0]], buffers: [residualSums, residualBest]
+        ) { $0.setValue(Self.noiseWeight * noiseLevel(of: bands.count), index: 2) }
+    }
+
+    /// The noise of a level; those without their own take the coarsest measured.
+    private func noiseLevel(of index: Int) -> Float {
+        noise[min(index, noise.count - 1)]
     }
 
     /// For the depth map animation: records, in pairs of (activity, frame), the
     /// most active frame of every pixel. Call right after `add`.
     func trackSharpest(frame index: Int, peaks: MTLBuffer, _ encoder: MetalContext.Encoder) throws {
-        // Levels that a tiny image does not have contribute nothing.
-        func activity(_ level: Int) -> MTLTexture { bands[min(level, bands.count - 1)].activity }
-        func threshold(_ level: Int) -> Float {
-            level < noise.count ? Self.noiseMargin * noise[level] : .greatestFiniteMagnitude
-        }
         try encoder.dispatch(
             "trackSharpest", width: output.width, height: output.height,
-            textures: [activity(0), activity(1), activity(2)], buffers: [peaks]
-        ) { compute in
-            compute.setValue(SIMD3(threshold(0), threshold(1), threshold(2)), index: 1)
-            compute.setValue(Int32(index), index: 2)
-        }
+            textures: [bands[0].activity], buffers: [peaks]
+        ) { $0.setValue(Int32(index), index: 1) }
     }
 
     /// Activity of the finest level below which the animation shows nothing.
