@@ -36,7 +36,7 @@ single image where everything is sharp. If a detail still isn't right, **retouch
 with brushes**, copying from the photo that rendered it best.
 
 <p align="center">
-  <img src="docs/img/03-resultado.png" width="900" alt="Focus Stacker showing the result of stacking 52 photos with method C">
+  <img src="docs/img/03-resultado.png" width="900" alt="Focus Stacker showing the result of stacking 40 RAW photos with method C">
 </p>
 
 ## ✨ Why you'll love it
@@ -45,8 +45,8 @@ with brushes**, copying from the photo that rendered it best.
   <tr>
     <td width="50%" valign="top">
       <h3>⚡ Fast, on your GPU</h3>
-      All the math runs on <b>Metal</b>. With 52 photos of 3014×4599 pixels, the
-      three methods finish in 17 to 24 seconds on this machine.
+      All the math runs on <b>Metal</b>. With 40 RAW photos of 6048×4032 pixels, the
+      three methods finish in 17 to 24 seconds on this machine, RAW development included.
     </td>
     <td width="50%" valign="top">
       <h3>🎛️ Three methods, your choice</h3>
@@ -95,7 +95,7 @@ with brushes**, copying from the photo that rendered it best.
 <p align="center">
   <img src="docs/img/02-apilando.png" width="900" alt="The app showing the photo being added and the result so far">
   <br>
-  <sub>🎞️ Stacking 52 photos: the photo being added on the left, the result so far on the right</sub>
+  <sub>🎞️ Stacking 40 RAW photos: the photo being added on the left, the result so far on the right</sub>
 </p>
 
 <p align="center">
@@ -135,9 +135,9 @@ open "build/Focus Stacker.app"
    ones, the quality.
 
 > [!TIP]
-> The screenshots in this README come from a series of 52 photos of 3014×4599
-> pixels, stacked with method C and smoothing set to 0. With the focus order already
-> computed, the app stacks it in about 10 seconds.
+> The screenshots in this README come from a series of 40 NEF files (Nikon Z5 II,
+> 6048×4032), stacked with method C and smoothing set to 0. With the focus order
+> already computed, the app stacks it in about 10 seconds.
 
 <details>
 <summary><b>🎞️ Stacking animation</b></summary>
@@ -177,7 +177,7 @@ result on the right, which you paint with three brushes.
 <p align="center">
   <img src="docs/img/05-retoque-mapa.png" width="900" alt="Retouch view with the source map on: the red areas of the result come from the chosen source photo">
   <br>
-  <sub>🗺️ The source map tints in red what comes from the chosen photo (_DSC0204 here); the panel names the photo under the pointer</sub>
+  <sub>🗺️ The source map tints in red what comes from the chosen photo (_DSC0271 here); the panel names the photo under the pointer</sub>
 </p>
 
 - **Copy from source**: paints with the same area of the chosen photo.
@@ -406,12 +406,12 @@ photos, but the alignment does.
 
 The focus order adds about 4.5 s and, in A and B, raises the peak to 3.3 GB.
 
-With RAW (16 bits, development included), 16 NEF files of 6048×4024 with method A
-take about 15 s and reach 3.0 GB; developing a 24-megapixel photo takes about 0.4 s.
+With RAW (16 bits, development included), the 40 NEF files of 6048×4032 used for the
+screenshots take about 24 s with method A, 22 s with B and 17 to 20 s with C, and
+peak at 2.7 to 3.5 GB; developing a 24-megapixel photo takes about 0.4 s.
 The app and the command line develop two or three photos ahead of time while they
 work (three with 16 GB of memory or more). A 16-bit RAW series uses more memory than
-the same series at 8 bits. These figures come from copies of a single file, which
-are good for measuring time and memory but not the quality of the stack.
+the same series at 8 bits. Alignment is included in these times.
 
 ## ⚠️ Limitations
 
@@ -427,9 +427,9 @@ are good for measuring time and memory but not the quality of the stack.
 - Method C can give somewhat more contrast and highlights than A and B, and leaves
   out-of-focus areas softer. Its parameters were also tuned with the 52-photo test
   series.
-- RAW development and stacking were tested with synthetic DNG files and with two NEF
-  files from a Nikon Z6 II, which do not form a focus series: stacking a real RAW
-  series and "High Efficiency" NEF files from other cameras are not verified.
+- RAW development and stacking were tested with synthetic DNG files and with one real
+  series of 40 NEF files from a Nikon Z5 II. Other cameras' RAW files and "High
+  Efficiency" NEF files are not verified.
 - With RAW at 16 bits, memory and time use is higher than at 8 bits.
 - The source map in retouching is approximate in methods A and C, because they blend
   several photos. Using another result as a source is not included.
