@@ -50,7 +50,7 @@ struct ProcessingView: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            ZStack {
+            Group {
                 if let image {
                     Image(decorative: image, scale: 1)
                         .resizable()
@@ -63,7 +63,8 @@ struct ProcessingView: View {
                         .overlay { ProgressView().controlSize(.small) }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        // Centers the title and its photo together in the available space.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
