@@ -5,19 +5,31 @@ struct FrameSeries: Sendable {
     let info: ImageFile.Info
     /// How the reference frame, the middle one by name, is turned.
     private let turn: ImageFile.Turn
+    /// How camera RAW frames are developed, taken from the reference frame.
+    private let settings: RawDevelopment.Settings?
 
     /// Checks that all frames have matching size, depth and profile.
     init(_ frames: [URL]) throws {
         guard frames.count >= 2 else { throw StackError.notEnoughFrames }
-        let turn = try ImageFile.turn(of: ImageFile.sorted(frames)[frames.count / 2])
-        let first = try ImageFile.info(at: frames[0], following: turn)
+        let reference = ImageFile.sorted(frames)[frames.count / 2]
+        let raw = ImageFile.isRAW(reference)
+        let settings = raw ? try RawDevelopment.Settings(of: reference) : nil
+        let turn = try ImageFile.turn(of: reference)
+        func read(_ url: URL) throws -> ImageFile.Info {
+            guard ImageFile.isRAW(url) == raw else {
+                throw StackError.mismatchedFrame(url.lastPathComponent, reason: localized(
+                    "camera RAW cannot be mixed with other formats", "no se puede mezclar RAW con otros formatos"))
+            }
+            return try ImageFile.info(at: url, following: turn, developing: settings)
+        }
+        let first = try read(frames[0])
         guard first.width <= 16384, first.height <= 16384 else {
             throw StackError.invalidOption(localized(
                 "The images exceed the 16384 pixels per side supported by the GPU.",
                 "Las imágenes superan los 16384 píxeles por lado que admite la GPU."))
         }
         for url in frames.dropFirst() {
-            let info = try ImageFile.info(at: url, following: turn)
+            let info = try read(url)
             let name = url.lastPathComponent
             if info.width != first.width || info.height != first.height {
                 throw StackError.mismatchedFrame(name, reason: localized("size \(info.width)×\(info.height)", "tamaño \(info.width)×\(info.height)"))
@@ -31,9 +43,10 @@ struct FrameSeries: Sendable {
         }
         info = first
         self.turn = turn
+        self.settings = settings
     }
 
     func load(_ url: URL) throws -> RasterImage {
-        try ImageFile.load(url, following: turn)
+        try ImageFile.load(url, following: turn, developing: settings)
     }
 }

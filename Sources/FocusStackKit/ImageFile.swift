@@ -28,11 +28,22 @@ public enum ImageFile {
         "com.microsoft.bmp", "com.truevision.tga-image", "com.ilm.openexr-image", "public.radiance",
     ]
 
-    /// The formats frames can be read from, as far as this system decodes them.
+    /// The formats frames can be read from, as far as this system decodes them:
+    /// photographic ones and every camera RAW.
     public static let readableTypes: [UTType] = {
-        let system = CGImageSourceCopyTypeIdentifiers() as? [String] ?? []
-        return photographicIdentifiers.filter(system.contains).compactMap { UTType($0) }
+        let system = (CGImageSourceCopyTypeIdentifiers() as? [String] ?? []).compactMap { UTType($0) }
+        return system.filter { $0.conforms(to: .rawImage) || photographicIdentifiers.contains($0.identifier) }
     }()
+
+    /// Whether the file is a camera RAW, which is developed rather than decoded.
+    public static func isRAW(_ url: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let identifier = CGImageSourceGetType(source),
+              let type = UTType(identifier as String) else { return false }
+        if type.conforms(to: .rawImage) { return true }
+        // Several RAW formats are TIFF files underneath.
+        return type == .tiff && UTType(filenameExtension: url.pathExtension)?.conforms(to: .rawImage) == true
+    }
 
     private static func open(_ url: URL) throws -> (image: CGImage, orientation: Int) {
         let name = url.lastPathComponent
@@ -81,6 +92,7 @@ public enum ImageFile {
     }
 
     static func turn(of url: URL) throws -> Turn {
+        if isRAW(url) { return try RawDevelopment.turn(of: url) }
         let (image, orientation) = try open(url)
         return Turn(width: image.width, height: image.height, orientation: orientation)
     }
@@ -89,7 +101,10 @@ public enum ImageFile {
         try info(at: url, following: nil)
     }
 
-    static func info(at url: URL, following turn: Turn?) throws -> Info {
+    static func info(
+        at url: URL, following turn: Turn?, developing settings: RawDevelopment.Settings? = nil
+    ) throws -> Info {
+        if isRAW(url) { return try RawDevelopment.info(at: url, following: turn, settings: settings) }
         let (image, own) = try open(url)
         let target = target(for: image)
         // Orientations 5 to 8 swap the sides.
@@ -119,8 +134,11 @@ public enum ImageFile {
         try load(url, following: nil)
     }
 
-    static func load(_ url: URL, following turn: Turn?) throws -> RasterImage {
-        try autoreleasepool {
+    static func load(
+        _ url: URL, following turn: Turn?, developing settings: RawDevelopment.Settings? = nil
+    ) throws -> RasterImage {
+        if isRAW(url) { return try RawDevelopment.load(url, following: turn, settings: settings) }
+        return try autoreleasepool {
             let (image, own) = try open(url)
             let (bits, colorSpace) = target(for: image)
             let orientation = orientation(of: image, own: own, following: turn)
