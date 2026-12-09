@@ -13,8 +13,8 @@ Usage: focusstack <folder | file.png ...> -o output.png [options]
       --no-crop              do not crop to the common area after aligning
   -h, --help                 show this help
 
-The images of a folder are sorted by name. Method b needs that order to be the
-focus order (near to far or the other way round).
+The images of a folder are sorted by name. That order must be the focus order
+(near to far or the other way round).
 """, """
 Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
 
@@ -27,8 +27,8 @@ Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
       --no-crop              no recortar al área común tras alinear
   -h, --help                 muestra esta ayuda
 
-Las imágenes de una carpeta se ordenan por nombre. El método b necesita que
-ese orden sea el de enfoque (de cerca a lejos o al revés).
+Las imágenes de una carpeta se ordenan por nombre. Ese orden debe ser el de
+enfoque (de cerca a lejos o al revés).
 """)
 
 struct Arguments {

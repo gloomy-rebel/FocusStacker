@@ -39,18 +39,20 @@ la ventana es estrecha, los dos paneles se colocan uno encima del otro. Al
 terminar aparece la **imagen final**.
 
 - **Mapa de profundidad** (predeterminada), al estilo de Helicon Focus: negro
-  donde aún no se ha encontrado detalle y, donde sí, un gris más claro cuanto más
-  avanzada en la serie está la foto más nítida de esa zona. Funciona con los dos
-  métodos. En el método B, al acabar la primera pasada se ve el mapa definitivo,
-  ya relleno y suavizado.
-- **Resultado en curso:** la imagen tal como va quedando. En el método B, la
-  primera pasada enseña en cada píxel la foto más nítida hasta el momento y la
-  segunda lo va sustituyendo por la composición final.
+  donde aún no se ha encontrado detalle y, donde sí, del gris oscuro (primeras
+  fotos) al blanco (últimas). Los tonos se reparten entre las profundidades que
+  hay en pantalla, según la superficie que ocupan, para que se distingan aunque
+  sean cercanas; por eso las zonas ya encontradas se oscurecen cuando aparecen
+  otras posteriores. Al acabar la primera pasada se ve el mapa definitivo, ya
+  relleno y suavizado.
+- **Resultado en curso:** la imagen tal como va quedando. La primera pasada
+  enseña la media ponderada (método A) o, en cada píxel, la foto más nítida hasta
+  el momento (método B); la segunda lo va sustituyendo por la composición final.
+  En A, los halos y manchas del fondo que se vean en la primera pasada
+  desaparecen en la segunda.
 
 Durante el alineado solo cambia la foto. La animación añade menos de un segundo
-con las fotos de prueba y no cambia el resultado. Con el método A, el mapa de
-profundidad se calcula solo para la animación y ocupa unos 200 MB más con fotos
-de 24 megapíxeles.
+con las fotos de prueba y no cambia el resultado.
 
 El alineado se calcula una vez por carpeta, así que probar otros parámetros es
 bastante más rápido.
@@ -107,7 +109,7 @@ región → Aplicaciones. La línea de comandos sigue siempre al sistema.
 - Dos o más PNG de 8 o 16 bits, todos con el mismo tamaño y perfil de color.
 - La salida conserva la profundidad de bits y el perfil, sin conversiones.
 - La transparencia se compone sobre negro.
-- Se ordenan por nombre. El método B necesita que ese orden sea el de enfoque.
+- Se ordenan por nombre, y ese orden debe ser el de enfoque.
 
 ## Cómo funciona
 
@@ -121,7 +123,10 @@ completo, a 1/4 y a 1/16, descontando el ruido estimado, para que las zonas
 suaves o lejanas también tengan una señal útil.
 
 **Método A, media ponderada.** Cada píxel es la media de todas las fotos, con un
-peso que crece con fuerza según su nitidez relativa a la mejor.
+peso que crece con fuerza según su nitidez relativa a la mejor. Eso solo se
+aplica donde alguna foto tiene detalle fino: en las zonas lisas o siempre
+desenfocadas decidirían el ruido o el detalle de un objeto vecino, así que ahí se
+compone con el mapa de profundidad, como en B, con una transición gradual.
 
 **Método B, mapa de profundidad.** Busca en cada píxel la foto más nítida (con
 interpolación entre vecinas), limpia el mapa con una mediana, rellena las zonas
@@ -129,27 +134,23 @@ sin detalle a partir de las fiables y compone la imagen a partir de las dos foto
 que indica el mapa. En el mapa exportado, negro es la primera foto y blanco la
 última.
 
-En general, A conserva mejor el detalle fino y B mezcla menos fotos en cada
-píxel.
+Se diferencian donde hay detalle: A promedia varias fotos y B usa como mucho dos
+por píxel.
 
 ## Rendimiento
 
-34 fotos de 6048×4032 (8 bits) en un MacBook con M3 Pro, incluido el alineado:
+52 fotos de 4032×6048 (8 bits) en un MacBook con M3 Pro, incluido el alineado:
 
 | Método | Tiempo | Pico de memoria |
 | --- | --- | --- |
-| A | unos 12 s | 1,8 GB |
-| B | unos 16 s | 3,0 GB |
+| A | unos 23 s | 3,0 GB |
+| B | unos 22 s | 3,0 GB |
 
 ## Limitaciones
 
 - El alineado es global. Con fotos a pulso hay **paralaje**: un objeto cercano se
   mueve respecto al fondo y pueden quedar halos o manchas junto a sus bordes. Con
-  las fotos de prueba se ven alrededor del tapón del bote. Con trípode o raíl de
-  enfoque mejora mucho.
-- En el método A, las zonas que ninguna foto llega a enfocar (un fondo lejano)
-  pueden quedar con manchas y con un halo alrededor del objeto. El método B sale
-  bastante más limpio en ese caso.
+  trípode o raíl de enfoque mejora mucho.
 - No hay retoque manual ni método C (pirámide).
 
 ## Desarrollo
