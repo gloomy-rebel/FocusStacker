@@ -2,32 +2,48 @@ import FocusStackKit
 import Foundation
 
 let usage = localized("""
-Usage: focusstack <folder | file.png ...> -o output.png [options]
+Usage: focusstack <folder | image ...> -o output.tif [options]
 
-  -o, --output <file>        output PNG (required)
+  -o, --output <file>        result (required); its extension sets the format:
+                             tif png jpg heic avif psd jp2 exr
   -m, --method <a|b|c>       a: weighted average (default); b: depth map; c: pyramid
   -r, --radius <n>           radius of the sharpness measure, \(StackOptions.radiusRange) (default 8; not used by c)
   -s, --smoothing <n>        smoothing, \(StackOptions.smoothingRange) (default 4)
-      --depth-map <file>     save the depth map (method b only)
+      --quality <n>          quality of jpg, heic, avif and jp2, 1 to 100 (default 90)
+      --depth-map <file>     save the depth map as tif, png or psd (method b only)
+      --metadata             copy camera, lens, exposure and date to the result
+      --gps                  copy the location to the result
       --sort-by-focus        find the focus order, for photos that are out of order
       --no-align             do not align the images
       --no-crop              do not crop to the common area after aligning
   -h, --help                 show this help
 
+Input: camera RAW, JPEG, PNG, TIFF, HEIC, HEIF, AVIF, JPEG XL, JPEG 2000, WebP,
+PSD, BMP, TGA, OpenEXR and Radiance HDR. From a folder, the RAW files are taken
+if there are any, and the most frequent format otherwise.
+
 The images of a folder are sorted by name. That order must be the focus order
 (near to far or the other way round), unless you use --sort-by-focus.
 """, """
-Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
+Uso: focusstack <carpeta | imagen ...> -o salida.tif [opciones]
 
-  -o, --output <archivo>     PNG de salida (obligatorio)
+  -o, --output <archivo>     resultado (obligatorio); su extensión fija el formato:
+                             tif png jpg heic avif psd jp2 exr
   -m, --method <a|b|c>       a: media ponderada (por defecto); b: mapa de profundidad; c: pirámide
   -r, --radius <n>           radio de la medida de nitidez, \(StackOptions.radiusRange) (por defecto 8; c no lo usa)
   -s, --smoothing <n>        suavizado, \(StackOptions.smoothingRange) (por defecto 4)
-      --depth-map <archivo>  guarda el mapa de profundidad (solo método b)
+      --quality <n>          calidad de jpg, heic, avif y jp2, de 1 a 100 (por defecto 90)
+      --depth-map <archivo>  guarda el mapa de profundidad en tif, png o psd (solo método b)
+      --metadata             copia cámara, objetivo, exposición y fecha al resultado
+      --gps                  copia la ubicación al resultado
       --sort-by-focus        averigua el orden de enfoque, para fotos desordenadas
       --no-align             no alinear las imágenes
       --no-crop              no recortar al área común tras alinear
   -h, --help                 muestra esta ayuda
+
+Entrada: RAW de cámara, JPEG, PNG, TIFF, HEIC, HEIF, AVIF, JPEG XL, JPEG 2000,
+WebP, PSD, BMP, TGA, OpenEXR y Radiance HDR. De una carpeta se toman los RAW si
+los hay y, si no, el formato más numeroso.
 
 Las imágenes de una carpeta se ordenan por nombre. Ese orden debe ser el de
 enfoque (de cerca a lejos o al revés), salvo que uses --sort-by-focus.
@@ -38,6 +54,8 @@ struct Arguments {
     var output: String?
     var depthMap: String?
     var sortByFocus = false
+    var quality = ImageFile.defaultQuality
+    var metadata = MetadataOptions()
     var options = StackOptions()
 }
 
@@ -78,6 +96,17 @@ func parse(_ raw: [String]) throws -> Arguments {
             arguments.options.radius = try number(for: argument)
         case "-s", "--smoothing":
             arguments.options.smoothing = try number(for: argument)
+        case "--quality":
+            let percent = try number(for: argument)
+            guard (1...100).contains(percent) else {
+                throw StackError.invalidOption(localized(
+                    "The quality must be between 1 and 100.", "La calidad debe estar entre 1 y 100."))
+            }
+            arguments.quality = Double(percent) / 100
+        case "--metadata":
+            arguments.metadata.photo = true
+        case "--gps":
+            arguments.metadata.location = true
         case "--depth-map":
             arguments.depthMap = try value(for: argument)
         case "--sort-by-focus":
@@ -120,9 +149,7 @@ func frames(from inputs: [String]) throws -> ImageFile.Selection {
 /// Validates an output path before spending time on the stack.
 func outputURL(_ path: String, inputs: [URL]) throws -> URL {
     let url = URL(fileURLWithPath: path).standardizedFileURL
-    guard url.pathExtension.lowercased() == "png" else {
-        throw StackError.invalidOption(localized("The output must end in .png: \(path)", "La salida debe terminar en .png: \(path)"))
-    }
+    guard OutputFormat(for: url) != nil else { throw OutputFormat.unknownExtension(path) }
     let target = url.resolvingSymlinksInPath().path.lowercased()
     if inputs.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == target }) {
         throw StackError.invalidOption(localized(
@@ -154,6 +181,15 @@ do {
     let untouchable = inputs + selection.skipped.filter { !ImageFile.isSavedResult($0) }
     let imageURL = try outputURL(output, inputs: untouchable)
     let depthURL = try arguments.depthMap.map { try outputURL($0, inputs: untouchable) }
+    if let depthURL, OutputFormat(for: depthURL)?.keepsSixteenBits != true {
+        throw StackError.invalidOption(localized(
+            "The depth map must be saved as .tif, .png or .psd.",
+            "El mapa de profundidad debe guardarse como .tif, .png o .psd."))
+    }
+    if arguments.metadata != MetadataOptions(), let format = OutputFormat(for: imageURL), !format.keepsMetadata {
+        log(localized("Note: \(format.name) files cannot hold camera data or location.",
+                      "Aviso: los archivos \(format.name) no pueden guardar datos de la cámara ni ubicación."))
+    }
     if !selection.skipped.isEmpty {
         let count = selection.skipped.count
         log(localized("Left out of the series: \(count) image files",
@@ -183,7 +219,8 @@ do {
     }
     let result = try stacker.stack(ordered, options: arguments.options, progress: report)
 
-    try ImageFile.write(result.image, to: imageURL)
+    try ImageFile.write(result.image, to: imageURL, quality: arguments.quality,
+                        original: ImageFile.reference(of: inputs), metadata: arguments.metadata)
     if let depthURL, let depth = result.depthMap { try ImageFile.write(depth, to: depthURL) }
     log(String(format: localized("Saved %@ (%d×%d) in %.1f s", "Guardado %@ (%d×%d) en %.1f s"),
                imageURL.path, result.image.width, result.image.height, Date().timeIntervalSince(start)))
