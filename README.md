@@ -1,3 +1,5 @@
+<img src="Resources/Logo.svg" width="128" alt="Logo de FocusStacker">
+
 # FocusStacker
 
 Focus stacking en macOS con Swift y Metal, sin librerías de terceros. Combina
@@ -22,12 +24,25 @@ implementaciones propias: el algoritmo de Helicon es propietario.
 open build/FocusStacker.app
 ```
 
-1. Abre una carpeta con **Abrir** (⌘O) o arrástrala a la ventana.
+1. Abre una carpeta con **Abrir** (*Open*, ⌘O) o arrástrala a la ventana.
 2. Elige el método y ajusta radio y suavizado.
-3. Pulsa **Procesar**.
+3. Pulsa **Procesar** (*Process*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
-5. Guárdalo con **Guardar PNG…** (⌘S). El método B permite guardar además el mapa
-   de profundidad.
+5. Guárdalo con **Guardar PNG…** (*Save PNG…*, ⌘S). El método B permite guardar
+   además el mapa de profundidad.
+
+### Animación del apilado
+
+Mientras procesa, la app muestra la foto que se está incorporando junto al
+**resultado tal como va quedando**, y marca esa foto en la lista. Si la ventana
+es estrecha, los dos paneles se colocan uno encima del otro.
+
+- Durante el alineado solo cambia la foto.
+- En el método B, la primera pasada enseña en cada píxel la foto más nítida hasta
+  el momento; la segunda lo va sustituyendo por la composición final.
+
+La animación añade menos de un segundo con las fotos de prueba y no cambia el
+resultado.
 
 El alineado se calcula una vez por carpeta, así que probar otros parámetros es
 bastante más rápido.
@@ -55,6 +70,17 @@ swift build -c release
 | `--depth-map` | Guarda el mapa de profundidad (solo método b) | |
 | `--no-align` | No alinea las imágenes | |
 | `--no-crop` | No recorta al área común | |
+
+## Idiomas
+
+La app y la línea de comandos están en **inglés** y **español**, y siguen el orden
+de idiomas preferidos de macOS (Ajustes del Sistema → General → Idioma y región).
+Si ninguno de esos idiomas está disponible, se usa inglés. Para probar otro sin
+cambiar los ajustes:
+
+```bash
+open build/FocusStacker.app --args -AppleLanguages "(es)"
+```
 
 ## Imágenes de entrada
 
@@ -109,10 +135,14 @@ píxel.
 swift test
 ```
 
+Los textos van en el código, en parejas: `localized("English", "Español")`.
+
 ```
 Sources/FocusStackKit/    PNG, alineado, kernels Metal y métodos A y B
 Sources/focusstack/       línea de comandos
 Sources/FocusStackerApp/  app SwiftUI
 Tests/                    pruebas con imágenes sintéticas
+Resources/Logo.svg        logo; de él sale el icono de la app
 scripts/build-app.sh      genera build/FocusStacker.app (firma ad hoc)
+scripts/make-icon.swift   convierte el SVG en los tamaños del icono
 ```
