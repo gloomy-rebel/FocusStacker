@@ -33,19 +33,40 @@ open build/FocusStacker.app
 
 ### Animación del apilado
 
-Mientras procesa, la app muestra la foto que se está incorporando junto al
-**resultado tal como va quedando**, y marca esa foto en la lista. Si la ventana
-es estrecha, los dos paneles se colocan uno encima del otro.
+Mientras procesa, la app muestra a un lado la foto que se está incorporando y al
+otro la animación elegida en la configuración, y marca esa foto en la lista. Si
+la ventana es estrecha, los dos paneles se colocan uno encima del otro. Al
+terminar aparece la **imagen final**.
 
-- Durante el alineado solo cambia la foto.
-- En el método B, la primera pasada enseña en cada píxel la foto más nítida hasta
-  el momento; la segunda lo va sustituyendo por la composición final.
+- **Mapa de profundidad** (predeterminada), al estilo de Helicon Focus: negro
+  donde aún no se ha encontrado detalle y, donde sí, un gris más claro cuanto más
+  avanzada en la serie está la foto más nítida de esa zona. Funciona con los dos
+  métodos. En el método B, al acabar la primera pasada se ve el mapa definitivo,
+  ya relleno y suavizado.
+- **Resultado en curso:** la imagen tal como va quedando. En el método B, la
+  primera pasada enseña en cada píxel la foto más nítida hasta el momento y la
+  segunda lo va sustituyendo por la composición final.
 
-La animación añade menos de un segundo con las fotos de prueba y no cambia el
-resultado.
+Durante el alineado solo cambia la foto. La animación añade menos de un segundo
+con las fotos de prueba y no cambia el resultado. Con el método A, el mapa de
+profundidad se calcula solo para la animación y ocupa unos 200 MB más con fotos
+de 24 megapíxeles.
 
 El alineado se calcula una vez por carpeta, así que probar otros parámetros es
 bastante más rápido.
+
+## Configuración
+
+Se abre con el botón del engranaje, desde el menú **FocusStacker** o con ⌘,.
+
+| Ajuste | Opciones | Predeterminado |
+| --- | --- | --- |
+| Idioma (*Language*) | Del sistema, English, Español | Del sistema |
+| Animación al procesar (*Processing animation*) | Mapa de profundidad, resultado en curso | Mapa de profundidad |
+
+El idioma cambia al instante, sin perder las fotos ni el resultado. Los menús y
+diálogos que pone macOS cambian al reiniciar la app. El cambio de animación se
+aplica desde el siguiente proceso.
 
 ## Línea de comandos
 
@@ -73,14 +94,13 @@ swift build -c release
 
 ## Idiomas
 
-La app y la línea de comandos están en **inglés** y **español**, y siguen el orden
-de idiomas preferidos de macOS (Ajustes del Sistema → General → Idioma y región).
-Si ninguno de esos idiomas está disponible, se usa inglés. Para probar otro sin
-cambiar los ajustes:
+La app y la línea de comandos están en **inglés** y **español**. De forma
+predeterminada siguen el orden de idiomas preferidos de macOS (Ajustes del
+Sistema → General → Idioma y región); si ninguno está disponible, se usa inglés.
 
-```bash
-open build/FocusStacker.app --args -AppleLanguages "(es)"
-```
+En la app se puede elegir otro en la configuración. Se guarda como el idioma
+propio de la app en macOS, así que es el mismo ajuste que aparece en Idioma y
+región → Aplicaciones. La línea de comandos sigue siempre al sistema.
 
 ## Imágenes de entrada
 
@@ -127,6 +147,9 @@ píxel.
   mueve respecto al fondo y pueden quedar halos o manchas junto a sus bordes. Con
   las fotos de prueba se ven alrededor del tapón del bote. Con trípode o raíl de
   enfoque mejora mucho.
+- En el método A, las zonas que ninguna foto llega a enfocar (un fondo lejano)
+  pueden quedar con manchas y con un halo alrededor del objeto. El método B sale
+  bastante más limpio en ese caso.
 - No hay retoque manual ni método C (pirámide).
 
 ## Desarrollo
