@@ -186,7 +186,7 @@ private struct ParameterPanel: View {
                         .keyboardShortcut(.cancelAction)
                 }
             } else {
-                Button(localized("Process", "Procesar")) { model.process() }
+                Button(localized("Stack", "Apilar")) { model.process() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .keyboardShortcut(.return)

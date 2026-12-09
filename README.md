@@ -28,7 +28,7 @@ open "build/Focus Stacker.app"
 
 1. Abre una carpeta con **Abrir** (*Open*, ⌘O) o arrástrala a la ventana.
 2. Elige el método y ajusta radio y suavizado (el método C no usa el radio).
-3. Pulsa **Procesar** (*Process*).
+3. Pulsa **Apilar** (*Stack*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
 5. Guárdalo con **Guardar…** (*Save…*, ⌘S): en el diálogo se elige el formato y,
    en los que pierden calidad, cuánta.
