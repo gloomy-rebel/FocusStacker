@@ -76,6 +76,8 @@ public struct StackResult: Sendable {
     public let depthMap: RasterImage?
     /// Per-frame alignment that was applied.
     public let alignments: [FrameAlignment]
+    /// Which frame each pixel of `image` mostly comes from.
+    public let sourceMap: SourceMap?
 }
 
 public final class FocusStacker {
@@ -212,6 +214,7 @@ public final class FocusStacker {
             ? try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
             : nil
         let depth: MTLTexture
+        let sourceMap: SourceMap
         // Where the result keeps method A's average instead of following the map.
         let coverage: MTLTexture
         do {
@@ -258,6 +261,7 @@ public final class FocusStacker {
                 metal: metal, peaks: peaks, width: info.width, height: info.height,
                 frameCount: frames.count, smoothing: options.smoothing, session: session)
             coverage = averaging ? try session.detailCoverage(of: peaks) : try session.noCoverage()
+            sourceMap = try session.sourceMap(depth: depth, coverage: coverage, peaks: peaks, frameCount: frames.count)
         }
         if averaging {
             try metal.run { encoder in
@@ -298,11 +302,13 @@ public final class FocusStacker {
         var depthImage = averaging ? nil : DepthMap.image(from: depth, frameCount: frames.count)
 
         var result = image
+        var origins = sourceMap
         if options.crop {
             result = image.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
+            origins = sourceMap.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
             depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
-        return StackResult(image: result, depthMap: depthImage, alignments: applied)
+        return StackResult(image: result, depthMap: depthImage, alignments: applied, sourceMap: origins)
     }
 
     /// Method C, which needs a single pass over the frames.
@@ -319,34 +325,32 @@ public final class FocusStacker {
         measuring.radius = StackOptions().radius
         let session = try Session(metal: metal, info: info, options: measuring)
         let fusion = try PyramidFusion(session: session, smoothing: options.smoothing)
-        // For every pixel, the best sharpness so far and the frame that has it.
-        let peaks = preview != nil && previewStyle == .depthMap
-            ? try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
-            : nil
+        // For every pixel, the best sharpness so far and the frame that has it: the
+        // source map is made from it, and so is the depth map animation.
+        let peaks = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
+        let showsDepth = preview != nil && previewStyle == .depthMap
         // Noise is sampled at both ends and the middle of the stack, as in A and B.
         for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
             let sample = try series.load(url)
             try fusion.measureNoise(of: sample)
-            if peaks != nil { session.noise = simd_max(session.noise, try session.noiseLevel(of: sample)) }
+            session.noise = simd_max(session.noise, try session.noiseLevel(of: sample))
         }
 
         try forEachFrame(frames, of: series, isCancelled: isCancelled) { index, frame in
             session.upload(frame)
             try metal.run { encoder in
                 try session.warp(alignments[index], encoder)
-                if let peaks {
-                    // Before the fusion, which reuses the textures of the measure.
-                    try session.measureFocus(smoothing: 0, encoder)
-                    try encoder.dispatch(
-                        "trackSharpest", width: info.width, height: info.height,
-                        textures: [session.focus], buffers: [peaks]
-                    ) { $0.setValue(Int32(index), index: 1) }
-                }
+                // Before the fusion, which reuses the textures of the measure.
+                try session.measureFocus(smoothing: 0, encoder)
+                try encoder.dispatch(
+                    "trackSharpest", width: info.width, height: info.height,
+                    textures: [session.focus], buffers: [peaks]
+                ) { $0.setValue(Int32(index), index: 1) }
                 try fusion.add(frame: index, encoder)
             }
             if let preview, let previewer {
                 let canvas: RasterImage
-                if let peaks {
+                if showsDepth {
                     canvas = try previewer.depthImage(
                         ofPeaks: peaks, floatsPerPixel: 2, frameCount: frames.count,
                         minimumFocus: 0.15 * session.noise.x)
@@ -363,9 +367,11 @@ public final class FocusStacker {
 
         try metal.run { try fusion.collapse($0) }
         let image = session.image(from: fusion.output)
+        let origins = try session.sourceMap(sharpest: peaks, frameCount: frames.count)
         return StackResult(
             image: image.cropped(x: area.x, y: area.y, width: area.width, height: area.height),
-            depthMap: nil, alignments: alignments)
+            depthMap: nil, alignments: alignments,
+            sourceMap: origins.cropped(x: area.x, y: area.y, width: area.width, height: area.height))
     }
 
     // MARK: - Input

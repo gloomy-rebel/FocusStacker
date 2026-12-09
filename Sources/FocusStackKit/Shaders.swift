@@ -608,4 +608,46 @@ kernel void previewDepth(texture2d<float, access::read> depth [[texture(0)]],
     }
     target.write(float4(sum / max(n, 1.0f), 1.0f, 0.0f, 0.0f), gid);
 }
+
+// MARK: - Source map
+
+// Methods A and B. Where the average rules (A), the frame of the sharpest peak;
+// elsewhere the frame the depth map points at.
+kernel void sourceFromDepth(texture2d<float, access::read> depth [[texture(0)]],
+                            texture2d<float, access::read> coverage [[texture(1)]],
+                            texture2d<ushort, access::write> index [[texture(2)]],
+                            device const Peak *peaks [[buffer(0)]],
+                            constant int &frames [[buffer(1)]],
+                            uint2 gid [[thread_position_in_grid]]) {
+    uint width = depth.get_width();
+    float chosen = averageShare(coverage, gid) >= 0.5f
+        ? peaks[gid.y * width + gid.x].index
+        : depth.read(gid).r;
+    index.write(ushort(clamp(int(round(chosen)), 0, frames - 1)), gid);
+}
+
+// Method C. The frame of the sharpest measure, as the median of its 5x5 surroundings.
+kernel void sourceFromSharpest(texture2d<ushort, access::write> index [[texture(0)]],
+                               device const float2 *peaks [[buffer(0)]],
+                               uint2 gid [[thread_position_in_grid]]) {
+    int2 size = int2(index.get_width(), index.get_height());
+    ushort values[25];
+    for (int j = 0; j < 5; j++) {
+        for (int i = 0; i < 5; i++) {
+            uint2 p = clamped(int2(gid) + int2(i - 2, j - 2), size);
+            values[j * 5 + i] = ushort(peaks[p.y * size.x + p.x].y);
+        }
+    }
+    // Partial selection sort up to the middle element.
+    for (int i = 0; i <= 12; i++) {
+        int smallest = i;
+        for (int j = i + 1; j < 25; j++) {
+            if (values[j] < values[smallest]) { smallest = j; }
+        }
+        ushort held = values[i];
+        values[i] = values[smallest];
+        values[smallest] = held;
+    }
+    index.write(values[12], gid);
+}
 """

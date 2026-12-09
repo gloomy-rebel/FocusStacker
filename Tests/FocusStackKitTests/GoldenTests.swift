@@ -34,3 +34,22 @@ func resultsStayPixelIdentical(method: StackMethod, image: UInt64, depth: UInt64
     #expect(fingerprint(result.image.data) == image)
     #expect(result.depthMap.map { fingerprint($0.data) } ?? 0 == depth)
 }
+
+@Test(arguments: StackMethod.allCases)
+func theSourceMapPointsAtTheSharpFrame(method: StackMethod) throws {
+    let result = try goldenStack(method)
+    let map = try #require(result.sourceMap)
+
+    #expect(map.width == 240 && map.height == 160 && map.frameCount == 3)
+    // Well inside each third, the frame that is sharp there.
+    for band in 0..<3 {
+        var right = 0, total = 0
+        for y in 20..<140 {
+            for x in band * 80 + 20..<band * 80 + 60 {
+                right += map.index(x: x, y: y) == band ? 1 : 0
+                total += 1
+            }
+        }
+        #expect(Double(right) / Double(total) > 0.9, "band \(band): \(right)/\(total)")
+    }
+}
