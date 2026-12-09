@@ -15,6 +15,7 @@
   <img alt="Metal" src="https://img.shields.io/badge/GPU-Metal-0A84FF?style=for-the-badge">
   <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-2EA44F?style=for-the-badge">
   <img alt="English and Spanish" src="https://img.shields.io/badge/language-EN%20%C2%B7%20ES-A855F7?style=for-the-badge">
+  <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-F59E0B?style=for-the-badge">
 </p>
 
 <p align="center">
@@ -450,3 +451,7 @@ Resources/Logo.svg        logo; the app icon is made from it
 scripts/build-app.sh      builds build/Focus Stacker.app (ad hoc signature)
 scripts/make-icon.swift   turns the SVG into the icon sizes
 ```
+
+## 📄 License
+
+Released under the MIT License. See [LICENSE](LICENSE).
