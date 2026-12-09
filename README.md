@@ -92,10 +92,16 @@ with brushes**, copying from the photo that rendered it best.
 </table>
 
 <p align="center">
-  <img src="docs/img/02-apilando.png" width="440" alt="The app showing the photo being added and the result so far">
-  <img src="docs/img/04-retoque.png" width="440" alt="Retouch view with the source photo and the result in synchronized panes">
+  <img src="docs/img/02-apilando.png" width="900" alt="The app showing the photo being added and the result so far">
+  <br>
+  <sub>🎞️ Stacking 52 photos: the photo being added on the left, the result so far on the right</sub>
 </p>
-<p align="center"><sub>🎞️ Stacking 52 photos &nbsp;·&nbsp; 🎨 Retouching with two synchronized panes</sub></p>
+
+<p align="center">
+  <img src="docs/img/04-retoque.png" width="900" alt="Retouch view with the source photo and the result in synchronized panes">
+  <br>
+  <sub>🎨 Retouching with two synchronized panes</sub>
+</p>
 
 > [!NOTE]
 > It implements three methods inspired by Helicon Focus's A, B and C. These are our
@@ -166,6 +172,12 @@ parameters is much faster.
 With a result on screen, the **Retouch** view shows two panes with synchronized zoom
 and scrolling: the chosen source photo (aligned with the result) on the left and the
 result on the right, which you paint with three brushes.
+
+<p align="center">
+  <img src="docs/img/05-retoque-mapa.png" width="900" alt="Retouch view with the source map on: the red areas of the result come from the chosen source photo">
+  <br>
+  <sub>🗺️ The source map tints in red what comes from the chosen photo (_DSC0204 here); the panel names the photo under the pointer</sub>
+</p>
 
 - **Copy from source**: paints with the same area of the chosen photo.
 - **Clone**: "Clone area" (source and target move together) or "Paint with pattern"
