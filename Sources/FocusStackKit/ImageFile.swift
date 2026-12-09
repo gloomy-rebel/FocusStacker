@@ -227,6 +227,12 @@ public enum ImageFile {
         return Selection(frames: sorted(images.filter { $0.type == chosen }.map(\.url)), skipped: sorted(skipped))
     }
 
+    /// The frame that stands for a series, the middle one by name: it sets the
+    /// orientation and the RAW development, and lends its metadata to the result.
+    public static func reference(of frames: [URL]) -> URL? {
+        frames.isEmpty ? nil : sorted(frames)[frames.count / 2]
+    }
+
     public static func sorted(_ urls: [URL]) -> [URL] {
         urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }

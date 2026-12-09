@@ -60,6 +60,14 @@ public enum OutputFormat: String, CaseIterable, Sendable {
         }
     }
 
+    /// Whether camera data and location can be saved in the file.
+    public var keepsMetadata: Bool {
+        switch self {
+        case .tiff, .png, .jpeg, .heic, .avif, .psd: true
+        case .jpeg2000, .openEXR: false
+        }
+    }
+
     /// Whether every value of a 16-bit image survives, as a depth map needs.
     public var keepsSixteenBits: Bool {
         switch self {
@@ -88,8 +96,12 @@ extension ImageFile {
     public static let defaultQuality = 0.9
 
     /// Writes in the format of the file extension. `quality`, from 0 to 1, only
-    /// matters for the lossy formats.
-    public static func write(_ image: RasterImage, to url: URL, quality: Double = defaultQuality) throws {
+    /// matters for the lossy formats. `metadata` says what to copy from `original`,
+    /// a photo the image was made from; see `reference(of:)`.
+    public static func write(
+        _ image: RasterImage, to url: URL, quality: Double = defaultQuality,
+        original: URL? = nil, metadata: MetadataOptions = MetadataOptions()
+    ) throws {
         let name = url.lastPathComponent
         guard let format = OutputFormat(for: url) else { throw OutputFormat.unknownExtension(name) }
         guard let cgImage = image.makeCGImage(),
@@ -97,7 +109,7 @@ extension ImageFile {
                 url as CFURL, format.type.identifier as CFString, 1, nil) else {
             throw StackError.cannotWrite(name)
         }
-        var properties: [CFString: Any] = [:]
+        var properties = original.map { PhotoMetadata.properties(of: $0, options: metadata) } ?? [:]
         if format.isLossy {
             // The AVIF encoder fails when asked for the very maximum.
             let highest = format == .avif ? 0.99 : 1

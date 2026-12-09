@@ -14,7 +14,7 @@ struct FrameSeries: Sendable {
     /// Checks that all frames have matching size, depth and profile.
     init(_ frames: [URL]) throws {
         guard frames.count >= 2 else { throw StackError.notEnoughFrames }
-        let reference = ImageFile.sorted(frames)[frames.count / 2]
+        let reference = ImageFile.reference(of: frames)!
         let raw = ImageFile.isRAW(reference)
         let settings = raw ? try RawDevelopment.Settings(of: reference) : nil
         let turn = try ImageFile.turn(of: reference)
