@@ -10,23 +10,23 @@
 </p>
 
 <p align="center">
-  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white">
-  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
-  <img alt="Metal" src="https://img.shields.io/badge/GPU-Metal-8A8A8A">
-  <img alt="Sin dependencias" src="https://img.shields.io/badge/dependencias-0-2EA44F">
-  <img alt="Español e inglés" src="https://img.shields.io/badge/idioma-ES%20%C2%B7%20EN-1F6FEB">
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-111827?style=for-the-badge&logo=apple&logoColor=white">
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?style=for-the-badge&logo=swift&logoColor=white">
+  <img alt="Metal" src="https://img.shields.io/badge/GPU-Metal-0A84FF?style=for-the-badge">
+  <img alt="Sin dependencias" src="https://img.shields.io/badge/dependencias-0-2EA44F?style=for-the-badge">
+  <img alt="Español e inglés" src="https://img.shields.io/badge/idioma-ES%20%C2%B7%20EN-A855F7?style=for-the-badge">
 </p>
 
 <p align="center">
-  <a href="#empezar-en-un-minuto">Empezar</a> ·
-  <a href="#retoque">Retoque</a> ·
-  <a href="#formatos">Formatos</a> ·
-  <a href="#línea-de-comandos">Línea de comandos</a> ·
-  <a href="#cómo-funciona">Cómo funciona</a>
+  <a href="#-empezar-en-un-minuto">🚀 Empezar</a> ·
+  <a href="#-retoque">🎨 Retoque</a> ·
+  <a href="#-formatos">📦 Formatos</a> ·
+  <a href="#-línea-de-comandos">💻 Línea de comandos</a> ·
+  <a href="#-cómo-funciona">🧠 Cómo funciona</a>
 </p>
 
 <p align="center">
-  <img src="docs/img/03-resultado.png" width="900" alt="Focus Stacker mostrando el resultado de apilar 18 fotos">
+  <img src="docs/img/03-resultado.png" width="900" alt="Focus Stacker mostrando el resultado de apilar 52 fotos con el método C">
 </p>
 
 Con un objetivo macro o un diafragma abierto, solo una franja de la escena sale
@@ -34,39 +34,70 @@ enfocada. Haz una serie de fotos moviendo el plano de enfoque, ábrela en Focus
 Stacker y obtén una sola imagen donde todo está nítido. Después, si algún detalle
 no te convence, **retócalo con pinceles** copiando de la foto que mejor lo tiene.
 
-## Por qué te va a gustar
+## ✨ Por qué te va a gustar
 
-- **Rápido, y en tu GPU.** Todo el cálculo corre en Metal. Con 52 fotos de
-  3014×4599 píxeles, los tres métodos terminan en 17 a 24 segundos en este equipo.
-- **Tres métodos, tú eliges.** Media ponderada, mapa de profundidad y pirámide
-  (A, B y C, en el espíritu de Helicon Focus, pero con algoritmos propios).
-- **Ves cómo nace la imagen.** Mientras apila, la app te enseña la foto que entra y
-  el resultado tal como va quedando, o el mapa de profundidad.
-- **Retoque de verdad.** Pinceles de copia, clonado y borrador con tamaño, dureza,
-  tolerancia de color y brillo; deshacer por pincelada u operación; origen de cada
-  píxel a la vista.
-- **RAW de cámara.** Revela los RAW que entienden las bibliotecas de Apple, con el
-  balance de blancos y los ajustes de la foto central bloqueados para toda la serie.
-- **Formatos fotográficos.** Entrada y salida en TIFF, PNG, JPEG, HEIC y más; sale
-  en 16 bits donde el formato lo permite, y copia los datos de cámara y el GPS solo
-  si tú lo activas.
-- **Tu trabajo no se pierde.** Guarda el proyecto (`.fsproj`) y sigue otro día, con
-  el historial de pinceladas incluido.
-- **App y terminal.** La misma librería sirve a la app de escritorio y a la
-  herramienta `focusstack`, para procesar series por lotes.
-- **En tu idioma.** Español e inglés.
-- **Cero dependencias.** Solo ImageIO, Core Image, Metal y SwiftUI.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>⚡ Rápido, y en tu GPU</h3>
+      Todo el cálculo corre en <b>Metal</b>. Con 52 fotos de 3014×4599 píxeles, los
+      tres métodos terminan en 17 a 24 segundos en este equipo.
+    </td>
+    <td width="50%" valign="top">
+      <h3>🎛️ Tres métodos, tú eliges</h3>
+      Media ponderada, mapa de profundidad y pirámide (A, B y C, en el espíritu de
+      Helicon Focus, pero con algoritmos propios).
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>🎞️ Ves cómo nace la imagen</h3>
+      Mientras apila, la app enseña la foto que entra y el resultado tal como va
+      quedando, o el mapa de profundidad.
+    </td>
+    <td valign="top">
+      <h3>🎨 Retoque de verdad</h3>
+      Pinceles de copia, clonado y borrador; tamaño, dureza, tolerancia de color y
+      brillo; deshacer por pincelada u operación.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>📷 RAW de cámara</h3>
+      Revela los RAW que entienden las bibliotecas de Apple, con los ajustes de la
+      foto central bloqueados para toda la serie.
+    </td>
+    <td valign="top">
+      <h3>🗂️ Formatos fotográficos</h3>
+      TIFF, PNG, JPEG, HEIC y más, en 16 bits donde el formato lo permite. Los datos
+      de cámara y el GPS se copian solo si tú lo activas.
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <h3>💾 Tu trabajo no se pierde</h3>
+      Guarda el proyecto (<code>.fsproj</code>) y sigue otro día, con todas las
+      pinceladas.
+    </td>
+    <td valign="top">
+      <h3>💻 App y terminal</h3>
+      La misma librería mueve la app y la herramienta <code>focusstack</code>, para
+      procesar series por lotes. En español e inglés, y con cero dependencias.
+    </td>
+  </tr>
+</table>
 
 <p align="center">
   <img src="docs/img/02-apilando.png" width="440" alt="La app enseña la foto que se incorpora y el resultado en curso">
   <img src="docs/img/04-retoque.png" width="440" alt="Vista de retoque con la foto de origen y el resultado en paneles sincronizados">
 </p>
-<p align="center"><sub>Izquierda: el apilado en marcha. Derecha: el retoque con dos paneles sincronizados.</sub></p>
+<p align="center"><sub>🎞️ El apilado de 52 fotos en marcha &nbsp;·&nbsp; 🎨 El retoque con dos paneles sincronizados</sub></p>
 
-Implementa tres métodos inspirados en los A, B y C de Helicon Focus. Son
-implementaciones propias: los algoritmos de Helicon son propietarios.
+> [!NOTE]
+> Implementa tres métodos inspirados en los A, B y C de Helicon Focus. Son
+> implementaciones propias: los algoritmos de Helicon son propietarios.
 
-## Empezar en un minuto
+## 🚀 Empezar en un minuto
 
 ### Requisitos
 
@@ -92,7 +123,13 @@ open "build/Focus Stacker.app"
 6. Guárdalo con **Guardar…** (*Save…*, ⌘S): en el diálogo se elige el formato y,
    en los que pierden calidad, cuánta.
 
-### Animación del apilado
+> [!TIP]
+> Las capturas de este README son de una serie de 52 fotos de 3014×4599 píxeles,
+> con el método C y el suavizado en 0. Con el orden por enfoque ya calculado, la
+> app la apila en unos 10 segundos.
+
+<details>
+<summary><b>🎞️ Animación del apilado</b></summary>
 
 Mientras procesa, la app muestra a un lado la foto que se está incorporando y al
 otro la animación elegida en la configuración, y marca esa foto en la lista. Si
@@ -120,7 +157,9 @@ prueba, menos de un segundo en A y B y unos dos en C, y no cambia el resultado.
 El orden y el alineado se calculan una vez por carpeta, así que probar otros
 parámetros es bastante más rápido.
 
-## Retoque
+</details>
+
+## 🎨 Retoque
 
 Con un resultado en pantalla, la vista **Retoque** muestra dos paneles con zoom y
 desplazamiento sincronizados: a la izquierda la foto de origen elegida (alineada
@@ -137,21 +176,22 @@ parece al del centro del pincel) y brillo (±1 EV) se ajustan en el panel.
 
 | Acción | Atajo |
 | --- | --- |
-| Tamaño | `[` `]` o ⌥ + rueda |
-| Dureza / tolerancia / brillo | ⌥⇧ + rueda / ⇧ + rueda / ⌃ + rueda |
-| Zoom | ⌘ + rueda o pellizco; `0` ajusta a la ventana |
-| Foto de origen | Re Pág / Av Pág, la lista, o **F9** para la foto bajo el puntero (también ⌘U) |
-| Ocultar los cambios | mantener el botón derecho o `H` |
-| Deshacer / rehacer | ⌘Z / ⇧⌘Z por pincelada; ⌥⌘Z / ⇧⌥⌘Z por operación completa |
-| Cuadrícula | ⌘G |
+| Tamaño | <kbd>[</kbd> <kbd>]</kbd> o <kbd>⌥</kbd> + rueda |
+| Dureza · tolerancia · brillo | <kbd>⌥</kbd><kbd>⇧</kbd> + rueda · <kbd>⇧</kbd> + rueda · <kbd>⌃</kbd> + rueda |
+| Zoom | <kbd>⌘</kbd> + rueda o pellizco; <kbd>0</kbd> ajusta a la ventana |
+| Foto de origen | <kbd>Re Pág</kbd> / <kbd>Av Pág</kbd>, la lista, o <kbd>F9</kbd> para la foto bajo el puntero (también <kbd>⌘</kbd><kbd>U</kbd>) |
+| Ocultar los cambios | mantener el botón derecho o <kbd>H</kbd> |
+| Deshacer · rehacer | <kbd>⌘</kbd><kbd>Z</kbd> · <kbd>⇧</kbd><kbd>⌘</kbd><kbd>Z</kbd> por pincelada; <kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd> · <kbd>⇧</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>Z</kbd> por operación completa |
+| Cuadrícula | <kbd>⌘</kbd><kbd>G</kbd> |
 
 El nombre de la foto de la que sale el píxel bajo el puntero aparece en el panel.
 «Mostrar» resalta lo que viene de la foto actual (mapa de origen) o pinta cada píxel
 según su foto (mapa de profundidad). El mapa de origen se calcula en los tres
 métodos; en A y C es aproximado, porque mezclan varias fotos.
 
-**Guardar** incluye el retoque (el nombre propuesto lleva `_retocado`). Procesar de
-nuevo o abrir otra serie avisa antes de descartarlo.
+> [!TIP]
+> **Guardar** incluye el retoque (el nombre propuesto lleva `_retocado`). Procesar
+> de nuevo o abrir otra serie avisa antes de descartarlo.
 
 **Proyectos**: *Archivo → Guardar proyecto…* (⇧⌘S) escribe un `.fsproj` (JSON) con
 las rutas de las fotos, las opciones, el alineado y todas las pinceladas. No guarda
@@ -160,7 +200,7 @@ y el alineado guardados y se repiten las pinceladas, así que el deshacer sigue
 funcionando. Avisa si falta alguna foto o si cambió desde que se guardó. No está
 incluido usar otro resultado como origen.
 
-## Configuración
+## ⚙️ Configuración
 
 Se abre con el botón del engranaje, desde el menú **Focus Stacker** o con ⌘,.
 
@@ -188,7 +228,7 @@ las miniaturas, y la orientación se pone en «normal» porque los píxeles ya
 están girados. **JPEG 2000 y OpenEXR no pueden guardar estos datos** (PSD guarda
 los de la cámara pero pierde los nombres de lugar).
 
-## Línea de comandos
+## 💻 Línea de comandos
 
 ```bash
 swift build -c release
@@ -220,7 +260,7 @@ swift build -c release
 | `--no-align` | No alinea las imágenes | |
 | `--no-crop` | No recorta al área común | |
 
-## Idiomas
+## 🌍 Idiomas
 
 La app y la línea de comandos están en **inglés** y **español**. De forma
 predeterminada siguen el orden de idiomas preferidos de macOS (Ajustes del
@@ -230,7 +270,7 @@ En la app se puede elegir otro en la configuración. Se guarda como el idioma
 propio de la app en macOS, así que es el mismo ajuste que aparece en Idioma y
 región → Aplicaciones. La línea de comandos sigue siempre al sistema.
 
-## Formatos
+## 📦 Formatos
 
 ### Entrada
 
@@ -263,7 +303,8 @@ PICT: no son formatos fotográficos o no sirven para apilar.
   tal cual, y la salida no puede sobrescribir ni una foto de la serie ni una
   imagen que se quedó fuera.
 
-### RAW
+<details>
+<summary><b>📷 RAW: cómo se revela</b></summary>
 
 Cada RAW se revela con Core Image (el mismo revelado que Vista Previa y Fotos) a
 **Adobe RGB de 16 bits**, sin escalar. Para que el color no cambie de una foto a
@@ -276,6 +317,8 @@ pero puede cambiar al actualizar macOS, y no coincide con el de Lightroom.
 Que macOS liste una cámara no garantiza todos sus modos de compresión: si un
 archivo no se puede revelar, el error sugiere usar compresión sin pérdida.
 Un RAW dañado o cortado se revela hasta donde llegue, como en Vista Previa.
+
+</details>
 
 ### Salida
 
@@ -295,7 +338,7 @@ lineales (los colores fuera de sRGB se mantienen como valores extendidos). No se
 puede guardar RAW, WebP ni JPEG XL. El mapa de profundidad solo se guarda en PNG,
 TIFF o PSD, que conservan sus 16 bits. En AVIF, la calidad máxima se limita a 99.
 
-## Cómo funciona
+## 🧠 Cómo funciona
 
 **Orden por enfoque** (opcional). Dos fotos enfocadas a distancias parecidas
 tienen nítidas casi las mismas zonas. De cada foto se mide la nitidez en una
@@ -336,7 +379,7 @@ compara el detalle: menos, más nítido; más, transiciones más uniformes. No u
 radio ni genera mapa de profundidad. La fusión no depende del orden de las fotos,
 pero el alineado sí.
 
-## Rendimiento
+## 📊 Rendimiento
 
 52 fotos de 4032×6048 (8 bits) en un MacBook con M3 Pro, incluido el alineado:
 
@@ -355,7 +398,10 @@ procesan (tres con 16 GB de memoria o más). Una serie RAW de 16 bits gasta más
 memoria que la misma serie en 8 bits. Estas cifras salen de copias de un mismo
 archivo, que sirven para medir tiempo y memoria pero no la calidad del apilado.
 
-## Limitaciones
+## ⚠️ Limitaciones
+
+> [!WARNING]
+> Conviene conocerlas antes de fiarse a ciegas del resultado.
 
 - El alineado es global. Con fotos a pulso hay **paralaje**: un objeto cercano se
   mueve respecto al fondo y pueden quedar halos o manchas junto a sus bordes. Con
@@ -370,9 +416,9 @@ archivo, que sirven para medir tiempo y memoria pero no la calidad del apilado.
   Nikon Z6 II, que no forman una serie de enfoque: el apilado de una serie RAW
   real y los NEF «High Efficiency» de otras cámaras no están verificados.
 - Con RAW y 16 bits el gasto de memoria y tiempo es mayor que con 8 bits.
-- No hay retoque manual.
+- El mapa de origen del retoque es aproximado en los métodos A y C, porque mezclan varias fotos. Usar otro resultado como origen no está incluido.
 
-## Desarrollo
+## 🛠️ Desarrollo
 
 ```bash
 swift test
