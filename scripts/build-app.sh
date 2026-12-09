@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds build/FocusStacker.app with an ad hoc signature.
+# Builds "build/Focus Stacker.app" with an ad hoc signature.
 set -eu
 cd "$(dirname "$0")/.."
 
 swift build -c release --product FocusStackerApp
 bin="$(swift build -c release --show-bin-path)"
 
-app="build/FocusStacker.app"
+app="build/Focus Stacker.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin/FocusStackerApp" "$app/Contents/MacOS/FocusStacker"
@@ -26,7 +26,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleExecutable</key><string>FocusStacker</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundleIdentifier</key><string>rebel.gloomy.FocusStacker</string>
-    <key>CFBundleName</key><string>FocusStacker</string>
+    <key>CFBundleName</key><string>Focus Stacker</string>
+    <key>CFBundleDisplayName</key><string>Focus Stacker</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
     <key>CFBundleVersion</key><string>1</string>

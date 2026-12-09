@@ -18,8 +18,8 @@ struct PreferencesView: View {
             } footer: {
                 if Language.current != settings.launchLanguage {
                     footnote(localized(
-                        "The menus and dialogs provided by macOS will change when you restart FocusStacker.",
-                        "Los menús y diálogos propios de macOS cambiarán al reiniciar FocusStacker."))
+                        "The menus and dialogs provided by macOS will change when you restart Focus Stacker.",
+                        "Los menús y diálogos propios de macOS cambiarán al reiniciar Focus Stacker."))
                 }
             }
 

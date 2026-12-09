@@ -8,13 +8,13 @@ struct FocusStackerApp: App {
     @State private var model = StackModel()
 
     var body: some Scene {
-        Window("FocusStacker", id: "main") {
+        Window("Focus Stacker", id: "main") {
             ContentView(model: model)
                 // Rebuilds the texts when the language changes.
                 .id(model.settings.language)
                 .frame(minWidth: 940, minHeight: 600)
                 .task {
-                    // `open FocusStacker.app --args <folder>` loads a folder at launch.
+                    // `open "Focus Stacker.app" --args <folder>` loads a folder at launch.
                     let paths = CommandLine.arguments.dropFirst().filter { $0.hasPrefix("/") }
                     if !paths.isEmpty { model.open(paths.map { URL(fileURLWithPath: $0) }) }
                 }

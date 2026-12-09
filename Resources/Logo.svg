@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- FocusStacker: a stack of photos that becomes sharp, with the focus point on top. -->
+<!-- Focus Stacker: a stack of photos that becomes sharp, with the focus point on top. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <title>FocusStacker</title>
+  <title>Focus Stacker</title>
   <defs>
     <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#434093"/>
