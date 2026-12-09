@@ -304,4 +304,62 @@ kernel void accumulateByDepth(texture2d<float, access::read> color [[texture(0)]
     float weight = max(0.0f, 1.0f - abs(depth.read(gid).r - float(frame))) + 1e-6f;
     sums[gid.y * color.get_width() + gid.x] += float4(c.rgb * weight, weight);
 }
+
+// MARK: - Previews
+
+// The area of the full size image shown by a thumbnail, and the number of full
+// size pixels covered by each of its pixels.
+struct Reduction { float2 origin; float2 step; };
+
+// Method B has no colors until its second pass; this keeps, for the preview,
+// each pixel of the sharpest frame seen so far.
+kernel void keepSharpest(texture2d<float, access::read> color [[texture(0)]],
+                         texture2d<float, access::write> sharpest [[texture(1)]],
+                         device const Peak *peaks [[buffer(0)]],
+                         constant int &frame [[buffer(1)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (peaks[gid.y * color.get_width() + gid.x].index == float(frame)) {
+        sharpest.write(color.read(gid), gid);
+    }
+}
+
+kernel void previewTexture(texture2d<float, access::read> source [[texture(0)]],
+                           texture2d<float, access::write> target [[texture(1)]],
+                           constant Reduction &reduction [[buffer(0)]],
+                           uint2 gid [[thread_position_in_grid]]) {
+    uint2 first = uint2(reduction.origin + float2(gid) * reduction.step);
+    uint2 last = max(uint2(reduction.origin + float2(gid + 1) * reduction.step), first + 1);
+    last = min(last, uint2(source.get_width(), source.get_height()));
+    float3 sum = 0.0f;
+    float n = 0.0f;
+    for (uint y = first.y; y < last.y; y++) {
+        for (uint x = first.x; x < last.x; x++) {
+            sum += source.read(uint2(x, y)).rgb;
+            n += 1.0f;
+        }
+    }
+    target.write(float4(sum / max(n, 1.0f), 1.0f), gid);
+}
+
+kernel void previewSums(device const float4 *sums [[buffer(0)]],
+                        texture2d<float, access::read> fallback [[texture(0)]],
+                        texture2d<float, access::write> target [[texture(1)]],
+                        constant Reduction &reduction [[buffer(1)]],
+                        constant float &minimumWeight [[buffer(2)]],
+                        uint2 gid [[thread_position_in_grid]]) {
+    uint width = fallback.get_width();
+    uint2 first = uint2(reduction.origin + float2(gid) * reduction.step);
+    uint2 last = max(uint2(reduction.origin + float2(gid + 1) * reduction.step), first + 1);
+    last = min(last, uint2(width, fallback.get_height()));
+    float3 sum = 0.0f;
+    float n = 0.0f;
+    for (uint y = first.y; y < last.y; y++) {
+        for (uint x = first.x; x < last.x; x++) {
+            float4 s = sums[y * width + x];
+            sum += s.w > minimumWeight ? saturate(s.rgb / s.w) : fallback.read(uint2(x, y)).rgb;
+            n += 1.0f;
+        }
+    }
+    target.write(float4(sum / max(n, 1.0f), 1.0f), gid);
+}
 """

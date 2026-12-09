@@ -64,6 +64,7 @@ public struct StackResult: Sendable {
 public final class FocusStacker {
     public typealias ProgressHandler = (StackProgress) -> Void
     public typealias CancellationCheck = () -> Bool
+    public typealias PreviewHandler = (StackPreview) -> Void
 
     /// Exponent applied to the focus measure by method A.
     private static let weightExponent: Float = 4
@@ -80,15 +81,25 @@ public final class FocusStacker {
     public func alignment(
         of frames: [URL],
         progress: ProgressHandler = { _ in },
-        isCancelled: CancellationCheck = { false }
+        isCancelled: CancellationCheck = { false },
+        preview: PreviewHandler? = nil
     ) throws -> [FrameAlignment] {
-        try validate(frames)
+        let info = try validate(frames)
+        let thumbnails = try preview.map { _ in
+            (source: try metal.makeTexture(info.colorFormat, width: info.width, height: info.height),
+             previewer: try Previewer(metal: metal, info: info, area: (0, 0, info.width, info.height)))
+        }
         var steps: [FrameAlignment] = []
         var previous: Pyramid?
         try forEachFrame(frames, isCancelled: isCancelled) { index, image in
             let pyramid = Pyramid(image)
             if let previous { steps.append(Registration.estimate(reference: previous, moving: pyramid)) }
             previous = pyramid
+            if let preview, let thumbnails {
+                thumbnails.source.upload(image)
+                preview(StackPreview(stage: .aligning, frameIndex: index,
+                                     frame: try thumbnails.previewer.image(of: thumbnails.source), composite: nil))
+            }
             progress(StackProgress(stage: .aligning, completed: index + 1, total: frames.count))
         }
         return Registration.normalizingExposure(Registration.chain(steps, reference: frames.count / 2))
@@ -99,12 +110,15 @@ public final class FocusStacker {
     /// Combines `frames`, given in focus order, into one image.
     ///
     /// Pass `alignments` from an earlier `alignment(of:)` call to skip that step.
+    /// With `preview`, thumbnails are delivered after every frame; the result is
+    /// the same with or without it.
     public func stack(
         _ frames: [URL],
         options: StackOptions = StackOptions(),
         alignments: [FrameAlignment]? = nil,
         progress: ProgressHandler = { _ in },
-        isCancelled: CancellationCheck = { false }
+        isCancelled: CancellationCheck = { false },
+        preview: PreviewHandler? = nil
     ) throws -> StackResult {
         try options.validate()
         let info = try validate(frames)
@@ -115,8 +129,12 @@ public final class FocusStacker {
         } else if let alignments, alignments.count == frames.count {
             applied = alignments
         } else {
-            applied = try alignment(of: frames, progress: progress, isCancelled: isCancelled)
+            applied = try alignment(of: frames, progress: progress, isCancelled: isCancelled, preview: preview)
         }
+        let area = options.crop
+            ? Self.commonArea(width: info.width, height: info.height, transforms: applied.map(\.transform))
+            : (x: 0, y: 0, width: info.width, height: info.height)
+        let previewer = try preview.map { _ in try Previewer(metal: metal, info: info, area: area) }
 
         let session = try Session(metal: metal, info: info, options: options)
         // Noise is sampled at both ends and the middle of the stack; keep the noisiest.
@@ -137,7 +155,7 @@ public final class FocusStacker {
             let sums = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD4<Float>>.stride)
             let best = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<Float>.stride)
             try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
-                try session.upload(frame)
+                session.upload(frame)
                 try metal.run { encoder in
                     try session.warp(applied[index], encoder)
                     try session.measureFocus(smoothing: options.smoothing, encoder)
@@ -146,6 +164,12 @@ public final class FocusStacker {
                         textures: [session.warped, session.focus], buffers: [sums, best]
                     ) { $0.setValue(Self.weightExponent, index: 2) }
                 }
+                if let preview, let previewer {
+                    preview(StackPreview(
+                        stage: .stacking, frameIndex: index,
+                        frame: try previewer.image(of: session.warped),
+                        composite: try previewer.image(ofSums: sums, fallback: session.warped, minimumWeight: 0)))
+                }
                 advance()
             }
             image = try session.resolve(sums)
@@ -153,11 +177,14 @@ public final class FocusStacker {
         case .depthMap:
             let pixels = info.width * info.height
             let depth: MTLTexture
+            let sharpest = try preview.map { _ in
+                try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
+            }
             do {
                 // First pass: find the sharpest frame of every pixel.
                 let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
                 try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
-                    try session.upload(frame)
+                    session.upload(frame)
                     try metal.run { encoder in
                         try session.warp(applied[index], encoder)
                         try session.measureFocus(smoothing: 0, encoder)
@@ -165,6 +192,18 @@ public final class FocusStacker {
                             "trackPeak", width: info.width, height: info.height,
                             textures: [session.warped, session.focus], buffers: [peaks]
                         ) { $0.setValue(Int32(index), index: 1) }
+                        if let sharpest {
+                            try encoder.dispatch(
+                                "keepSharpest", width: info.width, height: info.height,
+                                textures: [session.warped, sharpest], buffers: [peaks]
+                            ) { $0.setValue(Int32(index), index: 1) }
+                        }
+                    }
+                    if let preview, let previewer, let sharpest {
+                        preview(StackPreview(
+                            stage: .stacking, frameIndex: index,
+                            frame: try previewer.image(of: session.warped),
+                            composite: try previewer.image(of: sharpest)))
                     }
                     advance()
                 }
@@ -176,13 +215,22 @@ public final class FocusStacker {
             // Second pass: compose from the frames the map points at.
             let sums = try metal.makeBuffer(length: pixels * MemoryLayout<SIMD4<Float>>.stride)
             try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
-                try session.upload(frame)
+                session.upload(frame)
                 try metal.run { encoder in
                     try session.warp(applied[index], encoder)
                     try encoder.dispatch(
                         "accumulateByDepth", width: info.width, height: info.height,
                         textures: [session.warped, depth], buffers: [sums]
                     ) { $0.setValue(Int32(index), index: 1) }
+                }
+                if let preview, let previewer, let sharpest {
+                    // The final composition replaces the provisional one as it grows. Until
+                    // the last frame, nearly weightless pixels still show the provisional one.
+                    let minimumWeight: Float = index == frames.count - 1 ? 0 : 0.001
+                    preview(StackPreview(
+                        stage: .stacking, frameIndex: index,
+                        frame: try previewer.image(of: session.warped),
+                        composite: try previewer.image(ofSums: sums, fallback: sharpest, minimumWeight: minimumWeight)))
                 }
                 advance()
             }
@@ -192,7 +240,6 @@ public final class FocusStacker {
 
         var result = image
         if options.crop {
-            let area = Self.commonArea(width: info.width, height: info.height, transforms: applied.map(\.transform))
             result = image.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
             depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
@@ -326,8 +373,7 @@ final class Session {
         self.metal = metal
         self.info = info
         let w = info.width, h = info.height
-        let colorFormat: MTLPixelFormat = info.bitsPerComponent == 8 ? .rgba8Unorm : .rgba16Unorm
-        source = try metal.makeTexture(colorFormat, width: w, height: h)
+        source = try metal.makeTexture(info.colorFormat, width: w, height: h)
         warped = try metal.makeTexture(.rgba16Unorm, width: w, height: h)
         focus = try metal.makeTexture(.r32Float, width: w, height: h)
         energy = try metal.makeTexture(.r32Float, width: w, height: h)
@@ -343,12 +389,8 @@ final class Session {
         window = Array(repeating: 1 / Float(2 * options.radius + 1), count: 2 * options.radius + 1)
     }
 
-    func upload(_ frame: RasterImage) throws {
-        frame.data.withUnsafeBytes { bytes in
-            source.replace(
-                region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
-                withBytes: bytes.baseAddress!, bytesPerRow: frame.bytesPerRow)
-        }
+    func upload(_ frame: RasterImage) {
+        source.upload(frame)
     }
 
     func warp(_ alignment: FrameAlignment, _ encoder: MetalContext.Encoder) throws {
@@ -382,7 +424,7 @@ final class Session {
 
     /// A low percentile of each level's measure: the value of featureless areas.
     func noiseLevel(of frame: RasterImage) throws -> SIMD3<Float> {
-        try upload(frame)
+        upload(frame)
         try metal.run { encoder in
             try warp(.identity, encoder)
             try measureLevels(encoder)
@@ -452,5 +494,19 @@ final class Session {
         }
         return RasterImage(width: w, height: h, bitsPerComponent: info.bitsPerComponent,
                            channels: 4, colorSpace: info.colorSpace, data: data)
+    }
+}
+
+private extension PNG.Info {
+    /// Pixel format of textures holding frames as they are on disk.
+    var colorFormat: MTLPixelFormat { bitsPerComponent == 8 ? .rgba8Unorm : .rgba16Unorm }
+}
+
+private extension MTLTexture {
+    func upload(_ frame: RasterImage) {
+        frame.data.withUnsafeBytes { bytes in
+            replace(region: MTLRegionMake2D(0, 0, frame.width, frame.height), mipmapLevel: 0,
+                    withBytes: bytes.baseAddress!, bytesPerRow: frame.bytesPerRow)
+        }
     }
 }

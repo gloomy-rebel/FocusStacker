@@ -230,6 +230,33 @@ func bothMethodsRecoverASharpImage(method: StackMethod) throws {
     }
 }
 
+@Test(arguments: StackMethod.allCases)
+func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
+    let width = 240, height = 160
+    let sharp = texture(width: width, height: height)
+    let soft = blur(sharp, width: width, height: height, radius: 4)
+    let directory = try TemporaryDirectory()
+    let frames = try (0..<3).map { band in
+        let pixels = sharp.indices.map { ($0 % width) / (width / 3) == band ? sharp[$0] : soft[$0] }
+        return try directory.write(raster(pixels, width: width, height: height), "\(band).png")
+    }
+    let options = StackOptions(method: method, radius: 4, smoothing: 2, crop: false)
+    let plain = try FocusStacker().stack(frames, options: options)
+    var previews: [StackPreview] = []
+    let watched = try FocusStacker().stack(frames, options: options, preview: { previews.append($0) })
+
+    #expect(watched.image.data == plain.image.data)
+    // One preview per frame and pass: alignment, then one or two stacking passes.
+    let passes = method == .depthMap ? 2 : 1
+    #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: 1 + passes).flatMap { $0 })
+    #expect(previews.prefix(3).allSatisfy { $0.stage == .aligning && $0.composite == nil })
+    // Images this small are not reduced, so the last composite is the result.
+    let last = try #require(previews.last?.composite)
+    #expect(last.width == width && last.height == height)
+    let difference = zip(last.data, watched.image.data).map { abs(Int($0) - Int($1)) }.max() ?? 255
+    #expect(difference <= 1)
+}
+
 @Test func stackingCanBeCancelled() throws {
     let directory = try TemporaryDirectory()
     let image = raster(texture(width: 64, height: 48), width: 64, height: 48)

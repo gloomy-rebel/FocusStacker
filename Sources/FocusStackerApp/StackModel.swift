@@ -31,6 +31,7 @@ final class StackModel {
 
     private(set) var isProcessing = false
     private(set) var progress: StackProgress?
+    private(set) var snapshot: Snapshot?
     private(set) var status = "Abre una carpeta con imágenes PNG o arrástrala a la ventana."
     var errorMessage: String?
 
@@ -101,6 +102,7 @@ final class StackModel {
         guard !isProcessing, frames.count >= 2 else { return }
         isProcessing = true
         progress = nil
+        snapshot = nil
         status = "Procesando…"
         let flag = CancellationFlag()
         cancellation = flag
@@ -108,18 +110,24 @@ final class StackModel {
         let started = Date()
 
         let (updates, continuation) = AsyncStream.makeStream(
-            of: StackProgress.self, bufferingPolicy: .bufferingNewest(1))
+            of: Update.self, bufferingPolicy: .bufferingNewest(1))
         let work = Task.detached(priority: .userInitiated) {
             defer { continuation.finish() }
+            // The engine delivers the preview of a frame just before its progress.
+            var latest: Snapshot?
             let output = try FocusStacker().stack(
                 frames, options: options, alignments: cached,
-                progress: { continuation.yield($0) },
-                isCancelled: { flag.isCancelled })
+                progress: { continuation.yield(Update(progress: $0, snapshot: latest)) },
+                isCancelled: { flag.isCancelled },
+                preview: { latest = Snapshot($0) })
             return Output(result: output, image: output.image.makeCGImage(), depth: output.depthMap?.makeCGImage())
         }
 
         Task {
-            for await update in updates { progress = update }
+            for await update in updates {
+                progress = update.progress
+                snapshot = update.snapshot
+            }
             do {
                 let output = try await work.value
                 if options.align { alignments = output.result.alignments }
@@ -139,6 +147,7 @@ final class StackModel {
             }
             isProcessing = false
             progress = nil
+            snapshot = nil
             cancellation = nil
         }
     }
@@ -173,6 +182,11 @@ final class StackModel {
             }
         }
     }
+}
+
+private struct Update: Sendable {
+    let progress: StackProgress
+    let snapshot: Snapshot?
 }
 
 private struct Output: @unchecked Sendable {

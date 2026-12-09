@@ -16,6 +16,7 @@ struct FocusStackerApp: App {
                     if !paths.isEmpty { model.open(paths.map { URL(fileURLWithPath: $0) }) }
                 }
         }
+        .defaultSize(width: 1280, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Abrir…") { model.showOpenPanel() }

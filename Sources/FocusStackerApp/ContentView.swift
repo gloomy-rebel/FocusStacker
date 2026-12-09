@@ -40,10 +40,16 @@ struct ContentView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            .disabled(model.isProcessing)
             .padding(8)
 
             ZStack {
-                if let image = model.shownImage {
+                if let snapshot = model.snapshot, model.frames.indices.contains(snapshot.frameIndex) {
+                    ProcessingView(
+                        snapshot: snapshot,
+                        frameName: model.frames[snapshot.frameIndex].lastPathComponent,
+                        frameCount: model.frames.count)
+                } else if let image = model.shownImage {
                     ZoomableImageView(image: image)
                 } else if model.frames.isEmpty {
                     ContentUnavailableView {
@@ -75,11 +81,29 @@ struct ContentView: View {
 private struct FrameList: View {
     @Bindable var model: StackModel
 
+    /// The frame the engine is working on.
+    private var activeFrame: URL? {
+        model.snapshot.flatMap { model.frames.indices.contains($0.frameIndex) ? model.frames[$0.frameIndex] : nil }
+    }
+
     var body: some View {
-        List(model.frames, id: \.self, selection: $model.selectedFrame) { url in
-            Text(url.lastPathComponent)
-                .monospacedDigit()
-                .lineLimit(1)
+        ScrollViewReader { scroller in
+            List(model.frames, id: \.self, selection: $model.selectedFrame) { url in
+                HStack {
+                    Text(url.lastPathComponent)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .fontWeight(url == activeFrame ? .bold : .regular)
+                    if url == activeFrame {
+                        Spacer()
+                        Image(systemName: "square.stack.3d.up.fill")
+                            .foregroundStyle(.tint)
+                    }
+                }
+            }
+            .onChange(of: activeFrame) { _, frame in
+                if let frame { scroller.scrollTo(frame) }
+            }
         }
         .toolbar {
             Button("Abrir", systemImage: "folder") { model.showOpenPanel() }
