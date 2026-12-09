@@ -25,8 +25,8 @@ struct PreferencesView: View {
 
             Section {
                 Picker(localized("Processing animation", "Animación al procesar"), selection: $settings.animation) {
-                    Text(localized("Depth map", "Mapa de profundidad")).tag(PreviewStyle.depthMap)
                     Text(localized("Image being built", "Resultado en curso")).tag(PreviewStyle.composite)
+                    Text(localized("Depth map", "Mapa de profundidad")).tag(PreviewStyle.depthMap)
                 }
                 .pickerStyle(.radioGroup)
             } footer: {

@@ -33,7 +33,7 @@ final class StackModel {
     private(set) var progress: StackProgress?
     private(set) var snapshot: Snapshot?
     /// The animation of the run in progress.
-    private(set) var animation = PreviewStyle.depthMap
+    private(set) var animation = PreviewStyle.composite
     /// The status line, worded when drawn so that it follows the language.
     private(set) var status: () -> String = {
         localized("Open a folder of images or drag it onto the window.",

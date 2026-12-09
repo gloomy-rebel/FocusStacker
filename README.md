@@ -40,7 +40,13 @@ otro la animación elegida en la configuración, y marca esa foto en la lista. S
 la ventana es estrecha, los dos paneles se colocan uno encima del otro. Al
 terminar aparece la **imagen final**.
 
-- **Mapa de profundidad** (predeterminada), al estilo de Helicon Focus: negro
+- **Resultado en curso** (predeterminada): la imagen tal como va quedando. La primera pasada
+  enseña la media ponderada (método A) o, en cada píxel, la foto más nítida hasta
+  el momento (método B); la segunda lo va sustituyendo por la composición final.
+  En A, los halos y manchas del fondo que se vean en la primera pasada
+  desaparecen en la segunda. En C se ve directamente la fusión de las fotos
+  incorporadas.
+- **Mapa de profundidad**, al estilo de Helicon Focus: negro
   donde aún no se ha encontrado detalle y, donde sí, del gris oscuro (primeras
   fotos) al blanco (últimas). Los tonos se reparten entre las profundidades que
   hay en pantalla, según la superficie que ocupan, para que se distingan aunque
@@ -48,12 +54,6 @@ terminar aparece la **imagen final**.
   otras posteriores. En A y B, al acabar la primera pasada se ve el mapa
   definitivo, ya relleno y suavizado. C tiene una sola pasada y muestra solo lo
   que se va encontrando.
-- **Resultado en curso:** la imagen tal como va quedando. La primera pasada
-  enseña la media ponderada (método A) o, en cada píxel, la foto más nítida hasta
-  el momento (método B); la segunda lo va sustituyendo por la composición final.
-  En A, los halos y manchas del fondo que se vean en la primera pasada
-  desaparecen en la segunda. En C se ve directamente la fusión de las fotos
-  incorporadas.
 
 Durante el alineado solo cambia la foto. La animación añade, con las fotos de
 prueba, menos de un segundo en A y B y unos dos en C, y no cambia el resultado.
@@ -68,7 +68,7 @@ Se abre con el botón del engranaje, desde el menú **Focus Stacker** o con ⌘,
 | Ajuste | Opciones | Predeterminado |
 | --- | --- | --- |
 | Idioma (*Language*) | Del sistema, English, Español | Del sistema |
-| Animación al procesar (*Processing animation*) | Mapa de profundidad, resultado en curso | Mapa de profundidad |
+| Animación al procesar (*Processing animation*) | Resultado en curso, mapa de profundidad | Resultado en curso |
 | Ordenar las fotos por enfoque (*Sort photos by focus*) | Activado, desactivado | Desactivado |
 | Copiar datos de la foto (*Copy photo information*) | Activado, desactivado | Desactivado |
 | Copiar ubicación (GPS) (*Copy location (GPS)*) | Activado, desactivado | Desactivado |

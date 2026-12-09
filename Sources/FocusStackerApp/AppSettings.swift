@@ -66,7 +66,7 @@ final class AppSettings {
         let quality = UserDefaults.standard.double(forKey: Self.qualityKey)
         saveQuality = quality > 0 ? min(quality, 1) : ImageFile.defaultQuality
         animation = UserDefaults.standard.string(forKey: Self.animationKey)
-            .flatMap(PreviewStyle.init(rawValue:)) ?? .depthMap
+            .flatMap(PreviewStyle.init(rawValue:)) ?? .composite
         let own = Self.defaults(of: Bundle.main.bundleIdentifier)?[Self.languagesKey] as? [String]
         // The storage, so that loading the choice does not apply it again.
         _language = own.map { Language.preferred(from: $0) }
