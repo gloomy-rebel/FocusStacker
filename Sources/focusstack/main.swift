@@ -105,7 +105,7 @@ func frames(from inputs: [String]) throws -> [URL] {
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory) else {
             throw StackError.cannotRead(path)
         }
-        return isDirectory.boolValue ? try PNG.files(in: url) : [url]
+        return isDirectory.boolValue ? try ImageFile.files(in: url) : [url]
     }
 }
 
@@ -167,8 +167,8 @@ do {
     }
     let result = try stacker.stack(ordered, options: arguments.options, progress: report)
 
-    try PNG.write(result.image, to: imageURL)
-    if let depthURL, let depth = result.depthMap { try PNG.write(depth, to: depthURL) }
+    try ImageFile.write(result.image, to: imageURL)
+    if let depthURL, let depth = result.depthMap { try ImageFile.write(depth, to: depthURL) }
     log(String(format: localized("Saved %@ (%d×%d) in %.1f s", "Guardado %@ (%d×%d) en %.1f s"),
                imageURL.path, result.image.width, result.image.height, Date().timeIntervalSince(start)))
 } catch {

@@ -101,12 +101,12 @@ public final class FocusStacker {
         progress: ProgressHandler = { _ in },
         isCancelled: CancellationCheck = { false }
     ) throws -> [URL] {
-        try validate(frames)
+        let series = try FrameSeries(frames)
         var signatures: [[Float]] = []
         // A few photos at a time: decoding is what takes long, and each one is large.
         for first in stride(from: 0, to: frames.count, by: 4) {
             if isCancelled() { throw StackError.cancelled }
-            let batch = frames[first..<min(first + 4, frames.count)].map(PendingFrame.init)
+            let batch = frames[first..<min(first + 4, frames.count)].map { PendingFrame($0, of: series) }
             signatures += try batch.map { FocusOrder.signature(of: try $0.wait()) }
             progress(StackProgress(stage: .sorting, completed: signatures.count, total: frames.count))
         }
@@ -122,14 +122,15 @@ public final class FocusStacker {
         isCancelled: CancellationCheck = { false },
         preview: PreviewHandler? = nil
     ) throws -> [FrameAlignment] {
-        let info = try validate(frames)
+        let series = try FrameSeries(frames)
+        let info = series.info
         let thumbnails = try preview.map { _ in
             (source: try metal.makeTexture(info.colorFormat, width: info.width, height: info.height),
              previewer: try Previewer(metal: metal, info: info, area: (0, 0, info.width, info.height)))
         }
         var steps: [FrameAlignment] = []
         var previous: Pyramid?
-        try forEachFrame(frames, isCancelled: isCancelled) { index, image in
+        try forEachFrame(frames, of: series, isCancelled: isCancelled) { index, image in
             let pyramid = Pyramid(image)
             if let previous { steps.append(Registration.estimate(reference: previous, moving: pyramid)) }
             previous = pyramid
@@ -160,7 +161,8 @@ public final class FocusStacker {
         preview: PreviewHandler? = nil
     ) throws -> StackResult {
         try options.validate()
-        let info = try validate(frames)
+        let series = try FrameSeries(frames)
+        let info = series.info
 
         let applied: [FrameAlignment]
         if !options.align {
@@ -176,7 +178,7 @@ public final class FocusStacker {
         let previewer = try preview.map { _ in try Previewer(metal: metal, info: info, area: area) }
         if options.method == .pyramid {
             return try stackByPyramid(
-                frames, info: info, options: options, alignments: applied, area: area,
+                frames, of: series, options: options, alignments: applied, area: area,
                 progress: progress, isCancelled: isCancelled,
                 previewer: previewer, previewStyle: previewStyle, preview: preview)
         }
@@ -184,7 +186,7 @@ public final class FocusStacker {
         let session = try Session(metal: metal, info: info, options: options)
         // Noise is sampled at both ends and the middle of the stack; keep the noisiest.
         for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
-            session.noise = simd_max(session.noise, try session.noiseLevel(of: PNG.load(url)))
+            session.noise = simd_max(session.noise, try session.noiseLevel(of: series.load(url)))
         }
         let total = 2 * frames.count
         var done = 0
@@ -216,7 +218,7 @@ public final class FocusStacker {
             // average the frames by their sharpness.
             let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
             let best = averaging ? try metal.makeBuffer(length: pixels * MemoryLayout<Float>.stride) : nil
-            try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+            try forEachFrame(frames, of: series, isCancelled: isCancelled) { index, frame in
                 session.upload(frame)
                 try metal.run { encoder in
                     try session.warp(applied[index], encoder)
@@ -273,7 +275,7 @@ public final class FocusStacker {
         let finishedDepth = showsDepth
             ? try previewer?.depthImage(of: depth, frameCount: frames.count)
             : nil
-        try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+        try forEachFrame(frames, of: series, isCancelled: isCancelled) { index, frame in
             session.upload(frame)
             try metal.run { encoder in
                 try session.warp(applied[index], encoder)
@@ -304,13 +306,14 @@ public final class FocusStacker {
 
     /// Method C, which needs a single pass over the frames.
     private func stackByPyramid(
-        _ frames: [URL], info: PNG.Info, options: StackOptions, alignments: [FrameAlignment],
+        _ frames: [URL], of series: FrameSeries, options: StackOptions, alignments: [FrameAlignment],
         area: (x: Int, y: Int, width: Int, height: Int),
         progress: ProgressHandler, isCancelled: CancellationCheck,
         previewer: Previewer?, previewStyle: PreviewStyle, preview: PreviewHandler?
     ) throws -> StackResult {
         // The depth map animation uses the sharpness measure of A and B. The fusion
         // does not, so the radius is not taken from the options.
+        let info = series.info
         var measuring = options
         measuring.radius = StackOptions().radius
         let session = try Session(metal: metal, info: info, options: measuring)
@@ -321,12 +324,12 @@ public final class FocusStacker {
             : nil
         // Noise is sampled at both ends and the middle of the stack, as in A and B.
         for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
-            let sample = try PNG.load(url)
+            let sample = try series.load(url)
             try fusion.measureNoise(of: sample)
             if peaks != nil { session.noise = simd_max(session.noise, try session.noiseLevel(of: sample)) }
         }
 
-        try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
+        try forEachFrame(frames, of: series, isCancelled: isCancelled) { index, frame in
             session.upload(frame)
             try metal.run { encoder in
                 try session.warp(alignments[index], encoder)
@@ -366,42 +369,16 @@ public final class FocusStacker {
 
     // MARK: - Input
 
-    /// Checks that all frames are PNG files with matching size, depth and profile.
-    @discardableResult
-    private func validate(_ frames: [URL]) throws -> PNG.Info {
-        guard frames.count >= 2 else { throw StackError.notEnoughFrames }
-        let first = try PNG.info(at: frames[0])
-        guard first.width <= 16384, first.height <= 16384 else {
-            throw StackError.invalidOption(localized(
-                "The images exceed the 16384 pixels per side supported by the GPU.",
-                "Las imágenes superan los 16384 píxeles por lado que admite la GPU."))
-        }
-        for url in frames.dropFirst() {
-            let info = try PNG.info(at: url)
-            let name = url.lastPathComponent
-            if info.width != first.width || info.height != first.height {
-                throw StackError.mismatchedFrame(name, reason: localized("size \(info.width)×\(info.height)", "tamaño \(info.width)×\(info.height)"))
-            }
-            if info.bitsPerComponent != first.bitsPerComponent {
-                throw StackError.mismatchedFrame(name, reason: localized("\(info.bitsPerComponent) bits per channel", "\(info.bitsPerComponent) bits por canal"))
-            }
-            if info.colorSpace.copyICCData() != first.colorSpace.copyICCData() {
-                throw StackError.mismatchedFrame(name, reason: localized("different color profile", "perfil de color distinto"))
-            }
-        }
-        return first
-    }
-
     /// Decodes frames in order, reading one ahead while `body` works.
     private func forEachFrame(
-        _ frames: [URL], isCancelled: CancellationCheck,
+        _ frames: [URL], of series: FrameSeries, isCancelled: CancellationCheck,
         _ body: (Int, RasterImage) throws -> Void
     ) throws {
-        var next = PendingFrame(frames[0])
+        var next = PendingFrame(frames[0], of: series)
         for index in frames.indices {
             if isCancelled() { throw StackError.cancelled }
             let current = next
-            if index + 1 < frames.count { next = PendingFrame(frames[index + 1]) }
+            if index + 1 < frames.count { next = PendingFrame(frames[index + 1], of: series) }
             try body(index, try current.wait())
         }
     }
@@ -451,9 +428,9 @@ private final class PendingFrame: @unchecked Sendable {
     private let done = DispatchSemaphore(value: 0)
     private var result: Result<RasterImage, Error>?
 
-    init(_ url: URL) {
+    init(_ url: URL, of series: FrameSeries) {
         DispatchQueue.global(qos: .userInitiated).async { [self] in
-            result = Result { try PNG.load(url) }
+            result = Result { try series.load(url) }
             done.signal()
         }
     }
@@ -467,7 +444,7 @@ private final class PendingFrame: @unchecked Sendable {
 /// GPU resources reused by every frame of one stacking run.
 final class Session {
     let metal: MetalContext
-    let info: PNG.Info
+    let info: ImageFile.Info
     let source: MTLTexture
     let warped: MTLTexture
     let focus: MTLTexture
@@ -491,7 +468,7 @@ final class Session {
     private let window: [Float]
     private let radius: Int
 
-    init(metal: MetalContext, info: PNG.Info, options: StackOptions) throws {
+    init(metal: MetalContext, info: ImageFile.Info, options: StackOptions) throws {
         self.metal = metal
         self.info = info
         let w = info.width, h = info.height
@@ -658,7 +635,7 @@ final class Session {
     }
 }
 
-private extension PNG.Info {
+private extension ImageFile.Info {
     /// Pixel format of textures holding frames as they are on disk.
     var colorFormat: MTLPixelFormat { bitsPerComponent == 8 ? .rgba8Unorm : .rgba16Unorm }
 }

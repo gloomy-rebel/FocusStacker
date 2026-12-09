@@ -25,14 +25,14 @@ public struct StackPreview: Sendable {
 /// Reduces an area of full size textures and accumulators to thumbnails on the GPU.
 final class Previewer {
     private let metal: MetalContext
-    private let info: PNG.Info
+    private let info: ImageFile.Info
     private let target: MTLTexture
     /// Same size as `target`: the (depth, coverage) pairs that become its grays.
     private let depths: MTLTexture
     /// Same layout as `Reduction` in the shaders.
     private let reduction: (SIMD2<Float>, SIMD2<Float>)
 
-    init(metal: MetalContext, info: PNG.Info, area: (x: Int, y: Int, width: Int, height: Int)) throws {
+    init(metal: MetalContext, info: ImageFile.Info, area: (x: Int, y: Int, width: Int, height: Int)) throws {
         self.metal = metal
         self.info = info
         let scale = max(1, Float(max(area.width, area.height)) / Float(StackPreview.maximumSide))

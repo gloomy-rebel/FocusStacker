@@ -72,7 +72,7 @@ final class TemporaryDirectory {
 
     func write(_ image: RasterImage, _ name: String) throws -> URL {
         let file = url.appendingPathComponent(name)
-        try PNG.write(image, to: file)
+        try ImageFile.write(image, to: file)
         return file
     }
 }
@@ -98,7 +98,7 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
     let directory = try TemporaryDirectory()
     let image = raster(texture(width: 32, height: 24), width: 32, height: 24,
                        bits: bits, space: CGColorSpace.adobeRGB1998)
-    let loaded = try PNG.load(directory.write(image, "a.png"))
+    let loaded = try ImageFile.load(directory.write(image, "a.png"))
 
     #expect(loaded.width == 32 && loaded.height == 24)
     #expect(loaded.bitsPerComponent == bits)
@@ -127,7 +127,7 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
     CGImageDestinationAddImage(destination, image, nil)
     #expect(CGImageDestinationFinalize(destination))
 
-    #expect(throws: StackError.notPNG("fake.png")) { try PNG.load(file) }
+    #expect(throws: StackError.notPNG("fake.png")) { try ImageFile.load(file) }
 }
 
 @Test func rejectsFramesOfDifferentSize() throws {
@@ -139,7 +139,7 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
 
 @Test func sortsNamesNaturally() {
     let urls = ["f10.png", "f9.png", "f1.png"].map { URL(fileURLWithPath: "/tmp/\($0)") }
-    #expect(PNG.sorted(urls).map(\.lastPathComponent) == ["f1.png", "f9.png", "f10.png"])
+    #expect(ImageFile.sorted(urls).map(\.lastPathComponent) == ["f1.png", "f9.png", "f10.png"])
 }
 
 @Test func transformsComposeAndInvert() {
@@ -218,7 +218,7 @@ func everyMethodRecoversASharpImage(method: StackMethod) throws {
         #expect(meanError(result.image, sharp, margin: 8, columns: columns) < 0.02, "band \(band)")
     }
     // A single input frame is much further from the truth.
-    #expect(meanError(try PNG.load(frames[0]), sharp, margin: 8) > 0.08)
+    #expect(meanError(try ImageFile.load(frames[0]), sharp, margin: 8) > 0.08)
 
     if method == .depthMap {
         let depth = try #require(result.depthMap)
@@ -393,7 +393,7 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
 
     let stacker = try FocusStacker()
     var steps = 0
-    let found = try stacker.focusOrder(of: PNG.sorted(inFocusOrder), progress: { _ in steps += 1 })
+    let found = try stacker.focusOrder(of: ImageFile.sorted(inFocusOrder), progress: { _ in steps += 1 })
     #expect(found.map(\.lastPathComponent) == inFocusOrder.map(\.lastPathComponent)
             || found.map(\.lastPathComponent) == inFocusOrder.reversed().map(\.lastPathComponent))
     #expect(steps == 2)
@@ -457,7 +457,7 @@ func pyramidOfIdenticalFramesReturnsThem(bits: Int, width: Int, height: Int) thr
     let directory = try TemporaryDirectory()
     let image = colorRaster(width: width, height: height, bits: bits, space: CGColorSpace.adobeRGB1998)
     let frames = try (0..<3).map { try directory.write(image, "\($0).png") }
-    let original = components(try PNG.load(frames[0]))
+    let original = components(try ImageFile.load(frames[0]))
 
     for smoothing in [0, 32] {
         let result = try FocusStacker().stack(
@@ -508,7 +508,7 @@ func pyramidOfIdenticalFramesReturnsThem(bits: Int, width: Int, height: Int) thr
     }
 
     let result = try FocusStacker().stack(frames, options: StackOptions(method: .pyramid, align: false))
-    #expect(deviation(result.image) < 0.7 * deviation(try PNG.load(frames[0])))
+    #expect(deviation(result.image) < 0.7 * deviation(try ImageFile.load(frames[0])))
 }
 
 /// A shifted frame has no data along one side, where alignment repeats its edge

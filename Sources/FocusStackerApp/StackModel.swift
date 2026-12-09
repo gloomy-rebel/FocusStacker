@@ -70,11 +70,11 @@ final class StackModel {
         guard !isProcessing else { return }
         do {
             let files = try urls.flatMap { url -> [URL] in
-                if url.hasDirectoryPath || isDirectory(url) { return try PNG.files(in: url) }
+                if url.hasDirectoryPath || isDirectory(url) { return try ImageFile.files(in: url) }
                 return url.pathExtension.lowercased() == "png" ? [url] : []
             }
             guard files.count >= 2 else { throw StackError.notEnoughFrames }
-            framesByName = PNG.sorted(files)
+            framesByName = ImageFile.sorted(files)
             frames = framesByName
             framesByFocus = nil
             alignments = nil
@@ -97,7 +97,7 @@ final class StackModel {
         guard let url = selectedFrame else { return }
         Task {
             let image = await Task.detached(priority: .userInitiated) {
-                (try? PNG.load(url))?.makeCGImage()
+                (try? ImageFile.load(url))?.makeCGImage()
             }.value
             // The selection may have moved on while this one was decoding.
             if selectedFrame == url { frameImage = image }
@@ -203,7 +203,7 @@ final class StackModel {
         status = { localized("Saving…", "Guardando…") }
         Task {
             do {
-                try await Task.detached(priority: .userInitiated) { try PNG.write(image, to: url) }.value
+                try await Task.detached(priority: .userInitiated) { try ImageFile.write(image, to: url) }.value
                 status = { localized("Saved to \(url.path)", "Guardado en \(url.path)") }
             } catch {
                 status = { localized("Could not save.", "No se pudo guardar.") }
