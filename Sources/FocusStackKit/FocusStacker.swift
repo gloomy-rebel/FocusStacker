@@ -104,9 +104,10 @@ public final class FocusStacker {
         let series = try FrameSeries(frames)
         var signatures: [[Float]] = []
         // A few photos at a time: decoding is what takes long, and each one is large.
-        for first in stride(from: 0, to: frames.count, by: 4) {
+        let atOnce = series.readAhead > 1 ? series.readAhead : 4
+        for first in stride(from: 0, to: frames.count, by: atOnce) {
             if isCancelled() { throw StackError.cancelled }
-            let batch = frames[first..<min(first + 4, frames.count)].map { PendingFrame($0, of: series) }
+            let batch = frames[first..<min(first + atOnce, frames.count)].map { PendingFrame($0, of: series) }
             signatures += try batch.map { FocusOrder.signature(of: try $0.wait()) }
             progress(StackProgress(stage: .sorting, completed: signatures.count, total: frames.count))
         }
@@ -369,17 +370,20 @@ public final class FocusStacker {
 
     // MARK: - Input
 
-    /// Decodes frames in order, reading one ahead while `body` works.
+    /// Decodes frames in order, reading ahead while `body` works.
     private func forEachFrame(
         _ frames: [URL], of series: FrameSeries, isCancelled: CancellationCheck,
         _ body: (Int, RasterImage) throws -> Void
     ) throws {
-        var next = PendingFrame(frames[0], of: series)
+        var upcoming = frames.makeIterator()
+        var pending: [PendingFrame] = []
         for index in frames.indices {
             if isCancelled() { throw StackError.cancelled }
-            let current = next
-            if index + 1 < frames.count { next = PendingFrame(frames[index + 1], of: series) }
-            try body(index, try current.wait())
+            // The frame needed now and the ones to have ready after it.
+            while pending.count <= series.readAhead, let url = upcoming.next() {
+                pending.append(PendingFrame(url, of: series))
+            }
+            try body(index, try pending.removeFirst().wait())
         }
     }
 
