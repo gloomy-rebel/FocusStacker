@@ -1,5 +1,13 @@
 import Metal
 
+/// What a preview shows next to the frame being added.
+public enum PreviewStyle: String, CaseIterable, Sendable {
+    /// The sharpest frame of every pixel, as a gray shade.
+    case depthMap
+    /// The image being built.
+    case composite
+}
+
 /// Thumbnails of a run, for showing it as it happens.
 public struct StackPreview: Sendable {
     /// Longest side of the thumbnails.
@@ -9,8 +17,9 @@ public struct StackPreview: Sendable {
     public let frameIndex: Int
     /// The frame being added, already aligned (as read from disk while aligning).
     public let frame: RasterImage
-    /// The result built so far. `nil` while aligning.
-    public let composite: RasterImage?
+    /// The depth map or the result built so far, according to the style.
+    /// `nil` while aligning.
+    public let canvas: RasterImage?
 }
 
 /// Reduces an area of full size textures and accumulators to thumbnails on the GPU.
@@ -53,6 +62,37 @@ final class Previewer {
             ) { compute in
                 compute.setValue(reduction, index: 1)
                 compute.setValue(minimumWeight, index: 2)
+            }
+        }
+        return readBack()
+    }
+
+    /// The depth map being found. `peaks` holds, every `floatsPerPixel` values,
+    /// a pixel's best focus and the frame that reached it; pixels whose focus
+    /// does not exceed `minimumFocus` are left black.
+    func depthImage(ofPeaks peaks: MTLBuffer, floatsPerPixel: Int,
+                    frameCount: Int, minimumFocus: Float) throws -> RasterImage {
+        try metal.run { encoder in
+            try encoder.dispatch(
+                "previewPeaks", width: target.width, height: target.height,
+                textures: [target], buffers: [peaks]
+            ) { compute in
+                compute.setValue(reduction, index: 1)
+                compute.setValue(SIMD2(UInt32(floatsPerPixel), UInt32(info.width)), index: 2)
+                compute.setValue(SIMD2(minimumFocus, Float(frameCount - 1)), index: 3)
+            }
+        }
+        return readBack()
+    }
+
+    /// A finished depth map, with the same shades.
+    func depthImage(of depth: MTLTexture, frameCount: Int) throws -> RasterImage {
+        try metal.run { encoder in
+            try encoder.dispatch(
+                "previewDepth", width: target.width, height: target.height, textures: [depth, target]
+            ) { compute in
+                compute.setValue(reduction, index: 0)
+                compute.setValue(Float(frameCount - 1), index: 1)
             }
         }
         return readBack()

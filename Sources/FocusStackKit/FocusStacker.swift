@@ -109,7 +109,7 @@ public final class FocusStacker {
             if let preview, let thumbnails {
                 thumbnails.source.upload(image)
                 preview(StackPreview(stage: .aligning, frameIndex: index,
-                                     frame: try thumbnails.previewer.image(of: thumbnails.source), composite: nil))
+                                     frame: try thumbnails.previewer.image(of: thumbnails.source), canvas: nil))
             }
             progress(StackProgress(stage: .aligning, completed: index + 1, total: frames.count))
         }
@@ -121,14 +121,15 @@ public final class FocusStacker {
     /// Combines `frames`, given in focus order, into one image.
     ///
     /// Pass `alignments` from an earlier `alignment(of:)` call to skip that step.
-    /// With `preview`, thumbnails are delivered after every frame; the result is
-    /// the same with or without it.
+    /// With `preview`, thumbnails in the given style are delivered after every
+    /// frame; the result is the same with or without them.
     public func stack(
         _ frames: [URL],
         options: StackOptions = StackOptions(),
         alignments: [FrameAlignment]? = nil,
         progress: ProgressHandler = { _ in },
         isCancelled: CancellationCheck = { false },
+        previewStyle: PreviewStyle = .composite,
         preview: PreviewHandler? = nil
     ) throws -> StackResult {
         try options.validate()
@@ -158,6 +159,14 @@ public final class FocusStacker {
             done += 1
             progress(StackProgress(stage: .stacking, completed: done, total: total))
         }
+        func show(_ index: Int, _ canvas: (Previewer) throws -> RasterImage) throws {
+            guard let preview, let previewer else { return }
+            preview(StackPreview(
+                stage: .stacking, frameIndex: index,
+                frame: try previewer.image(of: session.warped), canvas: try canvas(previewer)))
+        }
+        let showsDepth = preview != nil && previewStyle == .depthMap
+        let showsComposite = preview != nil && previewStyle == .composite
 
         let image: RasterImage
         var depthImage: RasterImage?
@@ -165,6 +174,9 @@ public final class FocusStacker {
         case .weightedAverage:
             let sums = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD4<Float>>.stride)
             let best = try metal.makeBuffer(length: info.width * info.height * MemoryLayout<Float>.stride)
+            let depths = showsDepth
+                ? try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
+                : nil
             try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
                 session.upload(frame)
                 try metal.run { encoder in
@@ -174,12 +186,20 @@ public final class FocusStacker {
                         "accumulateByFocus", width: info.width, height: info.height,
                         textures: [session.warped, session.focus], buffers: [sums, best]
                     ) { $0.setValue(Self.weightExponent, index: 2) }
+                    if let depths {
+                        try encoder.dispatch(
+                            "trackSharpest", width: info.width, height: info.height,
+                            textures: [session.warped, session.focus], buffers: [depths]
+                        ) { $0.setValue(Int32(index), index: 1) }
+                    }
                 }
-                if let preview, let previewer {
-                    preview(StackPreview(
-                        stage: .stacking, frameIndex: index,
-                        frame: try previewer.image(of: session.warped),
-                        composite: try previewer.image(ofSums: sums, fallback: session.warped, minimumWeight: 0)))
+                try show(index) { previewer in
+                    if let depths {
+                        return try previewer.depthImage(
+                            ofPeaks: depths, floatsPerPixel: 2, frameCount: frames.count,
+                            minimumFocus: 0.15 * session.noise.x)
+                    }
+                    return try previewer.image(ofSums: sums, fallback: session.warped, minimumWeight: 0)
                 }
                 advance()
             }
@@ -188,9 +208,9 @@ public final class FocusStacker {
         case .depthMap:
             let pixels = info.width * info.height
             let depth: MTLTexture
-            let sharpest = try preview.map { _ in
-                try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
-            }
+            let sharpest = showsComposite
+                ? try metal.makeTexture(info.colorFormat, width: info.width, height: info.height)
+                : nil
             do {
                 // First pass: find the sharpest frame of every pixel.
                 let peaks = try metal.makeBuffer(length: pixels * 8 * MemoryLayout<Float>.stride)
@@ -210,11 +230,11 @@ public final class FocusStacker {
                             ) { $0.setValue(Int32(index), index: 1) }
                         }
                     }
-                    if let preview, let previewer, let sharpest {
-                        preview(StackPreview(
-                            stage: .stacking, frameIndex: index,
-                            frame: try previewer.image(of: session.warped),
-                            composite: try previewer.image(of: sharpest)))
+                    try show(index) { previewer in
+                        if let sharpest { return try previewer.image(of: sharpest) }
+                        return try previewer.depthImage(
+                            ofPeaks: peaks, floatsPerPixel: 8, frameCount: frames.count,
+                            minimumFocus: 0.15 * session.noise.x)
                     }
                     advance()
                 }
@@ -224,6 +244,9 @@ public final class FocusStacker {
             }
 
             // Second pass: compose from the frames the map points at.
+            let finishedDepth = showsDepth
+                ? try previewer?.depthImage(of: depth, frameCount: frames.count)
+                : nil
             let sums = try metal.makeBuffer(length: pixels * MemoryLayout<SIMD4<Float>>.stride)
             try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
                 session.upload(frame)
@@ -234,14 +257,12 @@ public final class FocusStacker {
                         textures: [session.warped, depth], buffers: [sums]
                     ) { $0.setValue(Int32(index), index: 1) }
                 }
-                if let preview, let previewer, let sharpest {
+                try show(index) { previewer in
+                    if let finishedDepth { return finishedDepth }
                     // The final composition replaces the provisional one as it grows. Until
                     // the last frame, nearly weightless pixels still show the provisional one.
                     let minimumWeight: Float = index == frames.count - 1 ? 0 : 0.001
-                    preview(StackPreview(
-                        stage: .stacking, frameIndex: index,
-                        frame: try previewer.image(of: session.warped),
-                        composite: try previewer.image(ofSums: sums, fallback: sharpest, minimumWeight: minimumWeight)))
+                    return try previewer.image(ofSums: sums, fallback: sharpest!, minimumWeight: minimumWeight)
                 }
                 advance()
             }

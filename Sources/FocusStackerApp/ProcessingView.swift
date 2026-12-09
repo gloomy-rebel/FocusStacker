@@ -5,13 +5,13 @@ import SwiftUI
 struct Snapshot: @unchecked Sendable {
     let frameIndex: Int
     let frame: CGImage
-    let composite: CGImage?
+    let canvas: CGImage?
 
     init?(_ preview: StackPreview) {
         guard let frame = preview.frame.makeCGImage() else { return nil }
         self.frameIndex = preview.frameIndex
         self.frame = frame
-        self.composite = preview.composite?.makeCGImage()
+        self.canvas = preview.canvas?.makeCGImage()
     }
 }
 
@@ -28,7 +28,7 @@ struct ProcessingView: View {
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 pane(snapshot.frame, title: "\(localized("Photo", "Foto")) \(snapshot.frameIndex + 1)/\(frameCount) · \(frameName)")
-                pane(snapshot.composite, title: localized("Result so far", "Resultado en curso"))
+                pane(snapshot.canvas, title: localized("Result so far", "Resultado en curso"))
             }
         }
         .padding(10)

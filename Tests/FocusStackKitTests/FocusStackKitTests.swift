@@ -249,9 +249,9 @@ func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
     // One preview per frame and pass: alignment, then one or two stacking passes.
     let passes = method == .depthMap ? 2 : 1
     #expect(previews.map(\.frameIndex) == Array(repeating: [0, 1, 2], count: 1 + passes).flatMap { $0 })
-    #expect(previews.prefix(3).allSatisfy { $0.stage == .aligning && $0.composite == nil })
+    #expect(previews.prefix(3).allSatisfy { $0.stage == .aligning && $0.canvas == nil })
     // Images this small are not reduced, so the last composite is the result.
-    let last = try #require(previews.last?.composite)
+    let last = try #require(previews.last?.canvas)
     #expect(last.width == width && last.height == height)
     let difference = zip(last.data, watched.image.data).map { abs(Int($0) - Int($1)) }.max() ?? 255
     #expect(difference <= 1)
@@ -269,6 +269,45 @@ func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
 ])
 func languageFollowsTheSystemAndDefaultsToEnglish(preferences: [String], expected: Language) {
     #expect(Language.preferred(from: preferences) == expected)
+}
+
+@Test(arguments: StackMethod.allCases)
+func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
+    let width = 240, height = 160
+    let sharp = texture(width: width, height: height)
+    let soft = blur(sharp, width: width, height: height, radius: 4)
+    let directory = try TemporaryDirectory()
+    let frames = try (0..<3).map { band in
+        let pixels = sharp.indices.map { ($0 % width) / (width / 3) == band ? sharp[$0] : soft[$0] }
+        return try directory.write(raster(pixels, width: width, height: height), "\(band).png")
+    }
+    let options = StackOptions(method: method, radius: 4, smoothing: 2, align: false)
+    let plain = try FocusStacker().stack(frames, options: options)
+    var canvases: [RasterImage] = []
+    let watched = try FocusStacker().stack(
+        frames, options: options, previewStyle: .depthMap,
+        preview: { if let canvas = $0.canvas { canvases.append(canvas) } })
+
+    #expect(watched.image.data == plain.image.data)
+    #expect(canvases.count == (method == .depthMap ? 6 : 3))
+    /// Mean gray, from 0 to 1, well inside one third of a canvas.
+    func shade(_ canvas: RasterImage, band: Int) -> Double {
+        var sum = 0, count = 0
+        for y in 20..<height - 20 {
+            for x in band * 80 + 20..<band * 80 + 60 {
+                sum += Int(canvas.data[(y * width + x) * 4])
+                count += 1
+            }
+        }
+        return Double(sum) / Double(count) / 255
+    }
+    // Once all frames are in, each third has the shade of its own frame.
+    let found = canvases[2]
+    for (band, expected) in [0.15, 0.575, 1.0].enumerated() {
+        #expect(abs(shade(found, band: band) - expected) < 0.1, "band \(band): \(shade(found, band: band))")
+    }
+    // The first canvas knows only about the first frame.
+    #expect(shade(canvases[0], band: 0) < 0.2 && shade(canvases[0], band: 2) < 0.2)
 }
 
 @Test func stackingCanBeCancelled() throws {
