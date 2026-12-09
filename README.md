@@ -1,6 +1,6 @@
-<img src="Resources/Logo.svg" width="128" alt="Logo de FocusStacker">
+<img src="Resources/Logo.svg" width="128" alt="Logo de Focus Stacker">
 
-# FocusStacker
+# Focus Stacker
 
 Focus stacking en macOS con Swift y Metal, sin librerías de terceros. Combina
 varias fotos de una misma escena, cada una enfocada a una distancia distinta, en
@@ -21,15 +21,14 @@ implementaciones propias: el algoritmo de Helicon es propietario.
 ```
 
 ```bash
-open build/FocusStacker.app
+open "build/Focus Stacker.app"
 ```
 
 1. Abre una carpeta con **Abrir** (*Open*, ⌘O) o arrástrala a la ventana.
 2. Elige el método y ajusta radio y suavizado.
 3. Pulsa **Procesar** (*Process*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
-5. Guárdalo con **Guardar PNG…** (*Save PNG…*, ⌘S). El método B permite guardar
-   además el mapa de profundidad.
+5. Guárdalo con **Guardar PNG…** (*Save PNG…*, ⌘S).
 
 ### Animación del apilado
 
@@ -54,21 +53,26 @@ terminar aparece la **imagen final**.
 Durante el alineado solo cambia la foto. La animación añade menos de un segundo
 con las fotos de prueba y no cambia el resultado.
 
-El alineado se calcula una vez por carpeta, así que probar otros parámetros es
-bastante más rápido.
+El orden y el alineado se calculan una vez por carpeta, así que probar otros
+parámetros es bastante más rápido.
 
 ## Configuración
 
-Se abre con el botón del engranaje, desde el menú **FocusStacker** o con ⌘,.
+Se abre con el botón del engranaje, desde el menú **Focus Stacker** o con ⌘,.
 
 | Ajuste | Opciones | Predeterminado |
 | --- | --- | --- |
 | Idioma (*Language*) | Del sistema, English, Español | Del sistema |
 | Animación al procesar (*Processing animation*) | Mapa de profundidad, resultado en curso | Mapa de profundidad |
+| Ordenar las fotos por enfoque (*Sort photos by focus*) | Activado, desactivado | Desactivado |
 
 El idioma cambia al instante, sin perder las fotos ni el resultado. Los menús y
-diálogos que pone macOS cambian al reiniciar la app. El cambio de animación se
-aplica desde el siguiente proceso.
+diálogos que pone macOS cambian al reiniciar la app. Los cambios de animación y
+de orden se aplican desde el siguiente proceso.
+
+Con **Ordenar las fotos por enfoque** activado, la app averigua el orden antes de
+alinear y la lista de fotos pasa a mostrarlo. Desactivado, se usa el orden por
+nombre.
 
 ## Línea de comandos
 
@@ -91,6 +95,7 @@ swift build -c release
 | `-r`, `--radius` | Área en la que se mide la nitidez (1 a 64) | 8 |
 | `-s`, `--smoothing` | Suavizado de las transiciones (0 a 32) | 4 |
 | `--depth-map` | Guarda el mapa de profundidad (solo método b) | |
+| `--sort-by-focus` | Averigua el orden de enfoque, para fotos desordenadas, y lo escribe | |
 | `--no-align` | No alinea las imágenes | |
 | `--no-crop` | No recorta al área común | |
 
@@ -109,9 +114,15 @@ región → Aplicaciones. La línea de comandos sigue siempre al sistema.
 - Dos o más PNG de 8 o 16 bits, todos con el mismo tamaño y perfil de color.
 - La salida conserva la profundidad de bits y el perfil, sin conversiones.
 - La transparencia se compone sobre negro.
-- Se ordenan por nombre, y ese orden debe ser el de enfoque.
+- Se ordenan por nombre, y ese orden debe ser el de enfoque, salvo que se active
+  el orden automático.
 
 ## Cómo funciona
+
+**Orden por enfoque** (opcional). Dos fotos enfocadas a distancias parecidas
+tienen nítidas casi las mismas zonas. De cada foto se mide la nitidez en una
+rejilla y se colocan de modo que las diferencias entre vecinas sumen lo menos
+posible. De los dos sentidos válidos se elige el más parecido al orden recibido.
 
 **Alineado.** Estima escala, rotación, desplazamiento y diferencia de exposición
 entre fotos consecutivas, dando más peso a las zonas enfocadas, y lleva todas a
@@ -146,11 +157,16 @@ por píxel.
 | A | unos 23 s | 3,0 GB |
 | B | unos 22 s | 3,0 GB |
 
+El orden por enfoque añade unos 4,5 s y sube el pico a 3,3 GB.
+
 ## Limitaciones
 
 - El alineado es global. Con fotos a pulso hay **paralaje**: un objeto cercano se
   mueve respecto al fondo y pueden quedar halos o manchas junto a sus bordes. Con
   trípode o raíl de enfoque mejora mucho.
+- El orden por enfoque **puede fallar** con muy poca textura, saltos grandes de
+  enfoque o escenas con movimiento. Sus parámetros se ajustaron con la serie de 52
+  fotos de prueba, así que con otras conviene revisar la lista resultante.
 - No hay retoque manual ni método C (pirámide).
 
 ## Desarrollo
@@ -167,6 +183,6 @@ Sources/focusstack/       línea de comandos
 Sources/FocusStackerApp/  app SwiftUI
 Tests/                    pruebas con imágenes sintéticas
 Resources/Logo.svg        logo; de él sale el icono de la app
-scripts/build-app.sh      genera build/FocusStacker.app (firma ad hoc)
+scripts/build-app.sh      genera build/Focus Stacker.app (firma ad hoc)
 scripts/make-icon.swift   convierte el SVG en los tamaños del icono
 ```
