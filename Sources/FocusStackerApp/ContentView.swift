@@ -35,7 +35,6 @@ struct ContentView: View {
             Picker(localized("View", "Vista"), selection: $model.preview) {
                 Text(localized("Photo", "Foto")).tag(Preview.frame)
                 if model.resultImage != nil { Text(localized("Result", "Resultado")).tag(Preview.result) }
-                if model.depthImage != nil { Text(localized("Depth", "Profundidad")).tag(Preview.depthMap) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -177,13 +176,8 @@ private struct ParameterPanel: View {
             }
 
             Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel(depthMap: false) }
-                    .disabled(model.result == nil)
-                Button(localized("Save Depth Map…", "Guardar mapa de profundidad…")) { model.showSavePanel(depthMap: true) }
-                    .disabled(model.depthMap == nil)
-            }
-            .disabled(model.isProcessing)
+            Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel() }
+                .disabled(model.result == nil || model.isProcessing)
 
             Spacer()
         }

@@ -7,7 +7,6 @@ import UniformTypeIdentifiers
 enum Preview: Hashable {
     case frame
     case result
-    case depthMap
 }
 
 @MainActor @Observable
@@ -27,8 +26,6 @@ final class StackModel {
     private(set) var frameImage: CGImage?
     private(set) var result: RasterImage?
     private(set) var resultImage: CGImage?
-    private(set) var depthMap: RasterImage?
-    private(set) var depthImage: CGImage?
 
     private(set) var isProcessing = false
     private(set) var progress: StackProgress?
@@ -50,7 +47,6 @@ final class StackModel {
         switch preview {
         case .frame: frameImage
         case .result: resultImage
-        case .depthMap: depthImage
         }
     }
 
@@ -78,8 +74,6 @@ final class StackModel {
             alignments = nil
             result = nil
             resultImage = nil
-            depthMap = nil
-            depthImage = nil
             selectedFrame = frames.first
             let count = frames.count
             status = { localized("\(count) images loaded.", "\(count) imágenes cargadas.") }
@@ -130,7 +124,7 @@ final class StackModel {
                 isCancelled: { flag.isCancelled },
                 previewStyle: style,
                 preview: { latest = Snapshot($0) })
-            return Output(result: output, image: output.image.makeCGImage(), depth: output.depthMap?.makeCGImage())
+            return Output(result: output, image: output.image.makeCGImage())
         }
 
         Task {
@@ -143,8 +137,6 @@ final class StackModel {
                 if options.align { alignments = output.result.alignments }
                 result = output.result.image
                 resultImage = output.image
-                depthMap = output.result.depthMap
-                depthImage = output.depth
                 preview = .result
                 let method = options.method.rawValue.uppercased()
                 let width = output.result.image.width, height = output.result.image.height
@@ -173,13 +165,11 @@ final class StackModel {
 
     // MARK: - Output
 
-    func showSavePanel(depthMap saveDepth: Bool) {
-        guard let image = saveDepth ? depthMap : result else { return }
+    func showSavePanel() {
+        guard let image = result else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
-        panel.nameFieldStringValue = saveDepth
-            ? localized("depth_map.png", "mapa_de_profundidad.png")
-            : localized("stacked", "apilado") + "_\(options.method.rawValue).png"
+        panel.nameFieldStringValue = localized("stacked", "apilado") + "_\(options.method.rawValue).png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if frames.contains(where: { $0.standardizedFileURL.path.lowercased() == url.standardizedFileURL.path.lowercased() }) {
             errorMessage = localized("An input image cannot be overwritten.", "No se puede sobrescribir una imagen de entrada.")
@@ -206,7 +196,6 @@ private struct Update: Sendable {
 private struct Output: @unchecked Sendable {
     let result: StackResult
     let image: CGImage?
-    let depth: CGImage?
 }
 
 /// Read by the processing thread, set from the main one.

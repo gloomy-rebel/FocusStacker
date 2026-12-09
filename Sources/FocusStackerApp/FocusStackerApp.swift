@@ -27,11 +27,9 @@ struct FocusStackerApp: App {
                     .disabled(model.isProcessing)
             }
             CommandGroup(replacing: .saveItem) {
-                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel(depthMap: false) }
+                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel() }
                     .keyboardShortcut("s")
                     .disabled(model.result == nil || model.isProcessing)
-                Button(localized("Save Depth Map…", "Guardar mapa de profundidad…")) { model.showSavePanel(depthMap: true) }
-                    .disabled(model.depthMap == nil || model.isProcessing)
             }
         }
 
