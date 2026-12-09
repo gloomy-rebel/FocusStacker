@@ -51,6 +51,24 @@ struct GrayImage: Sendable {
         self.init(width: width, height: height, pixels: pixels)
     }
 
+    /// How much each pixel should count when registering: close to 1 on crisp
+    /// detail and close to 0 on flat or defocused areas.
+    func sharpnessWeights() -> [Float] {
+        var out = [Float](repeating: 0.01, count: width * height)
+        guard width > 2, height > 2 else { return out }
+        let knee: Float = 0.03 * 0.03
+        for y in 1..<height - 1 {
+            for x in 1..<width - 1 {
+                let i = y * width + x
+                let h = 2 * pixels[i] - pixels[i - 1] - pixels[i + 1]
+                let v = 2 * pixels[i] - pixels[i - width] - pixels[i + width]
+                let energy = h * h + v * v
+                out[i] += energy / (energy + knee)
+            }
+        }
+        return out
+    }
+
     func halved() -> GrayImage {
         let w = width / 2, h = height / 2
         var out = [Float](repeating: 0, count: w * h)
@@ -67,6 +85,8 @@ struct GrayImage: Sendable {
 /// Multi-resolution copies of a frame, finest first.
 struct Pyramid: Sendable {
     let levels: [GrayImage]
+    /// `sharpnessWeights()` of every level.
+    let weights: [[Float]]
     /// Size of one pixel of the finest level in full-resolution pixels.
     let factor: Int
 
@@ -82,15 +102,21 @@ struct Pyramid: Sendable {
             levels.append(levels.last!.halved())
         }
         self.levels = levels
+        weights = levels.map { $0.sharpnessWeights() }
     }
 }
 
 /// Direct (intensity based) registration: Gauss-Newton over a pyramid, solving
-/// for a similarity transform plus an exposure gain and offset. Residuals are
-/// Huber-weighted so that regions that changed (defocus, parallax) matter less.
+/// for a similarity transform. A gain and offset are fitted along with it so
+/// that brightness changes do not pull the geometry.
+///
+/// Pixels count in proportion to their sharpness, so that two consecutive
+/// frames are matched on the plane they have in focus, which is what ends up in
+/// the stack. This matters with handheld shots, where parallax makes near and
+/// far objects move differently. Residuals are also Huber-weighted.
 enum Registration {
     private static let parameters = 6
-    private static let huber: Float = 0.03
+    private static let huber: Float = 0.08
     private static let maximumIterations = 40
 
     private struct NormalEquations {
@@ -105,9 +131,10 @@ enum Registration {
         }
     }
 
-    /// Returns `T` such that `moving(T(q)) ≈ reference(q)`, with `q` measured in
-    /// full-resolution pixels from the image center.
-    static func estimate(reference: Pyramid, moving: Pyramid) -> SimilarityTransform {
+    /// Finds `T` such that `moving(T(q))` matches `reference(q)`, with `q`
+    /// measured in full-resolution pixels from the image center, and the
+    /// brightness ratio between both.
+    static func estimate(reference: Pyramid, moving: Pyramid) -> FrameAlignment {
         var transform = SimilarityTransform.identity  // translation in finest-level pixels
         var gain = 1.0, offset = 0.0
 
@@ -120,7 +147,7 @@ enum Registration {
                 var local = transform
                 local.tx /= levelScale
                 local.ty /= levelScale
-                let equations = accumulate(r, m, local, Float(gain), Float(offset))
+                let equations = accumulate(r, m, reference.weights[level], local, Float(gain), Float(offset))
                 guard equations.count > parameters * 10,
                       let delta = solve(equations.h, equations.g) else { break }
 
@@ -138,13 +165,37 @@ enum Registration {
             }
         }
 
+        let ratio = brightnessRatio(reference.levels[0], moving.levels[0], transform)
         transform.tx *= Double(reference.factor)
         transform.ty *= Double(reference.factor)
-        return transform
+        return FrameAlignment(transform: transform, gain: ratio)
+    }
+
+    /// Ratio of mean brightness over the overlap. Unlike the fitted gain, it is
+    /// not biased by differences in blur, which change contrast but not the mean.
+    private static func brightnessRatio(
+        _ reference: GrayImage, _ moving: GrayImage, _ transform: SimilarityTransform
+    ) -> Double {
+        let width = reference.width, height = reference.height
+        let cx = Double(width - 1) / 2, cy = Double(height - 1) / 2
+        let usable: ClosedRange<Float> = 0.01...0.97  // skip crushed and clipped pixels
+        var referenceSum = 0.0, movingSum = 0.0
+        for y in stride(from: 0, to: height, by: 3) {
+            for x in stride(from: 0, to: width, by: 3) {
+                let p = transform.apply(Double(x) - cx, Double(y) - cy)
+                let u = Int((p.x + cx).rounded()), v = Int((p.y + cy).rounded())
+                guard u >= 0, v >= 0, u < width, v < height else { continue }
+                let a = reference.pixels[y * width + x], b = moving.pixels[v * width + u]
+                guard usable.contains(a), usable.contains(b) else { continue }
+                referenceSum += Double(a)
+                movingSum += Double(b)
+            }
+        }
+        return referenceSum > 0 && movingSum > 0 ? movingSum / referenceSum : 1
     }
 
     private static func accumulate(
-        _ reference: GrayImage, _ moving: GrayImage,
+        _ reference: GrayImage, _ moving: GrayImage, _ weights: [Float],
         _ transform: SimilarityTransform, _ gain: Float, _ offset: Float
     ) -> NormalEquations {
         let bands = 24
@@ -159,7 +210,7 @@ enum Registration {
         DispatchQueue.concurrentPerform(iterations: bands) { band in
             let first = reference.height * band / bands
             let last = reference.height * (band + 1) / bands
-            output[band] = accumulate(reference, moving, transform, gain, offset, rows: first..<last)
+            output[band] = accumulate(reference, moving, weights, transform, gain, offset, rows: first..<last)
         }
 
         var total = NormalEquations()
@@ -168,7 +219,7 @@ enum Registration {
     }
 
     private static func accumulate(
-        _ reference: GrayImage, _ moving: GrayImage,
+        _ reference: GrayImage, _ moving: GrayImage, _ weights: [Float],
         _ transform: SimilarityTransform, _ gain: Float, _ offset: Float, rows: Range<Int>
     ) -> NormalEquations {
         var result = NormalEquations()
@@ -203,7 +254,8 @@ enum Registration {
                         let iy = 0.5 * (sample(x0, y0 + 1, fx, fy) - sample(x0, y0 - 1, fx, fy))
                         let value = ref[y * width + x]
                         let error = sample(x0, y0, fx, fy) - (gain * value + offset)
-                        let weight = abs(error) <= huber ? 1 : huber / abs(error)
+                        let robust = abs(error) <= huber ? 1 : huber / abs(error)
+                        let weight = robust * weights[y * width + x]
                         let j: (Float, Float, Float, Float, Float, Float) = (
                             ix * qx + iy * qy, iy * qx - ix * qy, ix, iy, -value, -1)
                         withUnsafeBytes(of: j) { raw in
@@ -251,10 +303,10 @@ enum Registration {
         return x
     }
 
-    /// Turns frame-to-next-frame estimates into reference-to-frame transforms.
-    /// `steps[i]` maps positions of frame `i` to frame `i + 1`.
-    static func chain(_ steps: [SimilarityTransform], reference: Int) -> [SimilarityTransform] {
-        var result = [SimilarityTransform](repeating: .identity, count: steps.count + 1)
+    /// Turns frame-to-next-frame estimates into reference-to-frame alignments.
+    /// `steps[i]` relates frame `i` to frame `i + 1`.
+    static func chain(_ steps: [FrameAlignment], reference: Int) -> [FrameAlignment] {
+        var result = [FrameAlignment](repeating: .identity, count: steps.count + 1)
         for i in stride(from: reference + 1, through: steps.count, by: 1) {
             result[i] = steps[i - 1].composed(with: result[i - 1])
         }
@@ -262,5 +314,13 @@ enum Registration {
             result[i] = steps[i].inverse.composed(with: result[i + 1])
         }
         return result
+    }
+
+    /// Re-expresses exposures relative to a typical frame instead of the
+    /// reference, which may happen to be unusually bright or dark.
+    static func normalizingExposure(_ alignments: [FrameAlignment]) -> [FrameAlignment] {
+        guard !alignments.isEmpty else { return alignments }
+        let gain = alignments.map(\.gain).sorted()[alignments.count / 2]
+        return alignments.map { FrameAlignment(transform: $0.transform, gain: $0.gain / gain) }
     }
 }

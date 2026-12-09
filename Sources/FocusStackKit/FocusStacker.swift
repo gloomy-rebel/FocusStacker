@@ -1,5 +1,6 @@
 import Foundation
 import Metal
+import simd
 
 public enum StackMethod: String, CaseIterable, Sendable {
     /// Method A: every pixel is a contrast-weighted average of all frames.
@@ -56,8 +57,8 @@ public struct StackResult: Sendable {
     public let image: RasterImage
     /// Grayscale depth map (method B only): black is the first frame, white the last.
     public let depthMap: RasterImage?
-    /// Reference-to-frame transforms that were applied.
-    public let transforms: [SimilarityTransform]
+    /// Per-frame alignment that was applied.
+    public let alignments: [FrameAlignment]
 }
 
 public final class FocusStacker {
@@ -75,14 +76,14 @@ public final class FocusStacker {
 
     // MARK: - Alignment
 
-    /// Estimates, for every frame, the transform from the middle frame to it.
+    /// Estimates, for every frame, its position and exposure relative to the middle one.
     public func alignment(
         of frames: [URL],
         progress: ProgressHandler = { _ in },
         isCancelled: CancellationCheck = { false }
-    ) throws -> [SimilarityTransform] {
+    ) throws -> [FrameAlignment] {
         try validate(frames)
-        var steps: [SimilarityTransform] = []
+        var steps: [FrameAlignment] = []
         var previous: Pyramid?
         try forEachFrame(frames, isCancelled: isCancelled) { index, image in
             let pyramid = Pyramid(image)
@@ -90,34 +91,38 @@ public final class FocusStacker {
             previous = pyramid
             progress(StackProgress(stage: .aligning, completed: index + 1, total: frames.count))
         }
-        return Registration.chain(steps, reference: frames.count / 2)
+        return Registration.normalizingExposure(Registration.chain(steps, reference: frames.count / 2))
     }
 
     // MARK: - Stacking
 
     /// Combines `frames`, given in focus order, into one image.
     ///
-    /// Pass `transforms` from an earlier `alignment(of:)` call to skip that step.
+    /// Pass `alignments` from an earlier `alignment(of:)` call to skip that step.
     public func stack(
         _ frames: [URL],
         options: StackOptions = StackOptions(),
-        transforms: [SimilarityTransform]? = nil,
+        alignments: [FrameAlignment]? = nil,
         progress: ProgressHandler = { _ in },
         isCancelled: CancellationCheck = { false }
     ) throws -> StackResult {
         try options.validate()
         let info = try validate(frames)
 
-        let applied: [SimilarityTransform]
+        let applied: [FrameAlignment]
         if !options.align {
             applied = Array(repeating: .identity, count: frames.count)
-        } else if let transforms, transforms.count == frames.count {
-            applied = transforms
+        } else if let alignments, alignments.count == frames.count {
+            applied = alignments
         } else {
             applied = try alignment(of: frames, progress: progress, isCancelled: isCancelled)
         }
 
         let session = try Session(metal: metal, info: info, options: options)
+        // Noise is sampled at both ends and the middle of the stack; keep the noisiest.
+        for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
+            session.noise = simd_max(session.noise, try session.noiseLevel(of: PNG.load(url)))
+        }
         let total = options.method == .depthMap ? 2 * frames.count : frames.count
         var done = 0
         func advance() {
@@ -187,11 +192,11 @@ public final class FocusStacker {
 
         var result = image
         if options.crop {
-            let area = Self.commonArea(width: info.width, height: info.height, transforms: applied)
+            let area = Self.commonArea(width: info.width, height: info.height, transforms: applied.map(\.transform))
             result = image.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
             depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
-        return StackResult(image: result, depthMap: depthImage, transforms: applied)
+        return StackResult(image: result, depthMap: depthImage, alignments: applied)
     }
 
     // MARK: - Input
@@ -299,8 +304,22 @@ final class Session {
     let source: MTLTexture
     let warped: MTLTexture
     let focus: MTLTexture
-    private let luma: MTLTexture
+    /// What sensor noise alone measures at full, quarter and sixteenth size.
+    var noise = SIMD3<Float>(repeating: 0)
+    /// Noise is multiplied by this before being subtracted from the measure.
+    private static let noiseMargin: Float = 3
+    private let energy: MTLTexture
+    private let narrow: MTLTexture
     private let scratch: MTLTexture
+    /// Reduced copies of the frame, at quarter and sixteenth size.
+    private let medium: Level
+    private let coarse: Level
+
+    private struct Level {
+        let luma: MTLTexture
+        let energy: MTLTexture
+        let scratch: MTLTexture
+    }
     private let window: [Float]
 
     init(metal: MetalContext, info: PNG.Info, options: StackOptions) throws {
@@ -311,8 +330,16 @@ final class Session {
         source = try metal.makeTexture(colorFormat, width: w, height: h)
         warped = try metal.makeTexture(.rgba16Unorm, width: w, height: h)
         focus = try metal.makeTexture(.r32Float, width: w, height: h)
-        luma = try metal.makeTexture(.r32Float, width: w, height: h)
+        energy = try metal.makeTexture(.r32Float, width: w, height: h)
+        narrow = try metal.makeTexture(.r32Float, width: w, height: h)
         scratch = try metal.makeTexture(.r32Float, width: w, height: h)
+        func level(_ divisor: Int) throws -> Level {
+            let sw = (w + divisor - 1) / divisor, sh = (h + divisor - 1) / divisor
+            let make = { try metal.makeTexture(.r32Float, width: sw, height: sh) }
+            return Level(luma: try make(), energy: try make(), scratch: try make())
+        }
+        medium = try level(4)
+        coarse = try level(16)
         window = Array(repeating: 1 / Float(2 * options.radius + 1), count: 2 * options.radius + 1)
     }
 
@@ -324,19 +351,64 @@ final class Session {
         }
     }
 
-    func warp(_ transform: SimilarityTransform, _ encoder: MetalContext.Encoder) throws {
-        let values = SIMD4<Float>(Float(transform.a), Float(transform.b), Float(transform.tx), Float(transform.ty))
+    func warp(_ alignment: FrameAlignment, _ encoder: MetalContext.Encoder) throws {
+        let t = alignment.transform
+        // Same layout as `Warp` in the shader.
+        let values = (Float(t.a), Float(t.b), Float(t.tx), Float(t.ty), Float(alignment.gain))
         try encoder.dispatch(
             "warpFrame", width: info.width, height: info.height, textures: [source, warped]
-        ) { $0.setValue(values, index: 0) }
+        ) { compute in
+            withUnsafeBytes(of: values) { compute.setBytes($0.baseAddress!, length: $0.count, index: 0) }
+        }
+    }
+
+    /// Detail energy of `warped` at three sizes, each averaged over the window.
+    /// Results are left in `narrow`, `medium.energy` and `coarse.energy`.
+    private func measureLevels(_ encoder: MetalContext.Encoder) throws {
+        let w = info.width, h = info.height
+        try encoder.dispatch("smoothedLuma", width: w, height: h, textures: [warped, scratch])
+        try encoder.dispatch("laplacianEnergy", width: w, height: h, textures: [scratch, warped, energy])
+        var finer = scratch
+        for level in [medium, coarse] {
+            let lw = level.luma.width, lh = level.luma.height
+            try encoder.dispatch("shrinkByFour", width: lw, height: lh, textures: [finer, level.luma])
+            try encoder.dispatch("reducedEnergy", width: lw, height: lh, textures: [level.luma, level.energy])
+            try filter(level.energy, into: level.energy, weights: window, scratch: level.scratch, encoder)
+            finer = level.luma
+        }
+        // Last, because it reuses `scratch`, which held the luma until here.
+        try filter(energy, into: narrow, weights: window, encoder)
+    }
+
+    /// A low percentile of each level's measure: the value of featureless areas.
+    func noiseLevel(of frame: RasterImage) throws -> SIMD3<Float> {
+        try upload(frame)
+        try metal.run { encoder in
+            try warp(.identity, encoder)
+            try measureLevels(encoder)
+        }
+        func percentile(_ texture: MTLTexture) -> Float {
+            let width = texture.width, height = texture.height
+            var values = [Float](repeating: 0, count: width * height)
+            values.withUnsafeMutableBytes { bytes in
+                texture.getBytes(bytes.baseAddress!, bytesPerRow: width * MemoryLayout<Float>.stride,
+                                 from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+            }
+            var sample = stride(from: 0, to: values.count, by: max(1, values.count / 200_000)).map { values[$0] }
+            sample.sort()
+            return max(sample[sample.count / 5], 1e-9)
+        }
+        return SIMD3(percentile(narrow), percentile(medium.energy), percentile(coarse.energy))
     }
 
     /// Leaves the sharpness of `warped` in `focus`.
     func measureFocus(smoothing: Int, _ encoder: MetalContext.Encoder) throws {
-        let w = info.width, h = info.height
-        try encoder.dispatch("smoothedLuma", width: w, height: h, textures: [warped, scratch])
-        try encoder.dispatch("laplacianEnergy", width: w, height: h, textures: [scratch, warped, luma])
-        try filter(luma, into: focus, weights: window, encoder)
+        try measureLevels(encoder)
+        let threshold = Self.noiseMargin * noise
+        try encoder.dispatch(
+            "combineScales", width: info.width, height: info.height,
+            textures: [narrow, medium.energy, coarse.energy, focus]
+        ) { $0.setValue(threshold, index: 0) }
         if smoothing > 0 {
             try filter(focus, into: focus, weights: Self.gaussian(sigma: Float(smoothing)), encoder)
         }
@@ -344,10 +416,11 @@ final class Session {
 
     /// Separable filter; `input` and `output` may be the same texture.
     func filter(_ input: MTLTexture, into output: MTLTexture, weights: [Float],
-                _ encoder: MetalContext.Encoder) throws {
+                scratch: MTLTexture? = nil, _ encoder: MetalContext.Encoder) throws {
         let radius = Int32(weights.count / 2)
-        for (from, to, direction) in [(input, scratch, SIMD2<Int32>(1, 0)), (scratch, output, SIMD2<Int32>(0, 1))] {
-            try encoder.dispatch("separableFilter", width: info.width, height: info.height, textures: [from, to]) { compute in
+        let middle = scratch ?? self.scratch
+        for (from, to, direction) in [(input, middle, SIMD2<Int32>(1, 0)), (middle, output, SIMD2<Int32>(0, 1))] {
+            try encoder.dispatch("separableFilter", width: output.width, height: output.height, textures: [from, to]) { compute in
                 weights.withUnsafeBytes { bytes in
                     compute.setBytes(bytes.baseAddress!, length: bytes.count, index: 0)
                 }

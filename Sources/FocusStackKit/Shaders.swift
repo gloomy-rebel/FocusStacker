@@ -4,7 +4,7 @@ let metalSource = """
 #include <metal_stdlib>
 using namespace metal;
 
-struct Warp { float a; float b; float tx; float ty; };
+struct Warp { float a; float b; float tx; float ty; float gain; };
 
 // Catmull-Rom weights for the four samples around a fractional position.
 static float4 cubicWeights(float t) {
@@ -19,7 +19,8 @@ static uint2 clamped(int2 p, int2 size) {
     return uint2(clamp(p, int2(0), size - 1));
 }
 
-// Resamples a frame onto the reference geometry. Alpha marks pixels with data.
+// Resamples a frame onto the reference geometry and matches its exposure.
+// Alpha marks pixels with data.
 kernel void warpFrame(texture2d<float, access::read> source [[texture(0)]],
                       texture2d<float, access::write> target [[texture(1)]],
                       constant Warp &warp [[buffer(0)]],
@@ -40,7 +41,7 @@ kernel void warpFrame(texture2d<float, access::read> source [[texture(0)]],
             sum += wx[i] * wy[j] * source.read(clamped(int2(base) + int2(i - 1, j - 1), size)).rgb;
         }
     }
-    target.write(float4(saturate(sum), valid ? 1.0f : 0.0f), gid);
+    target.write(float4(saturate(sum / warp.gain), valid ? 1.0f : 0.0f), gid);
 }
 
 // Luma with a small 3x3 binomial filter to keep sensor noise out of the focus measure.
@@ -60,10 +61,7 @@ kernel void smoothedLuma(texture2d<float, access::read> color [[texture(0)]],
 }
 
 // Squared modified Laplacian: the local amount of fine detail.
-kernel void laplacianEnergy(texture2d<float, access::read> luma [[texture(0)]],
-                            texture2d<float, access::read> color [[texture(1)]],
-                            texture2d<float, access::write> energy [[texture(2)]],
-                            uint2 gid [[thread_position_in_grid]]) {
+static float modifiedLaplacian(texture2d<float, access::read> luma, uint2 gid) {
     int2 size = int2(luma.get_width(), luma.get_height());
     int2 p = int2(gid);
     float c = luma.read(gid).r;
@@ -72,8 +70,55 @@ kernel void laplacianEnergy(texture2d<float, access::read> luma [[texture(0)]],
     float u = luma.read(clamped(p + int2(0, -1), size)).r;
     float d = luma.read(clamped(p + int2(0, 1), size)).r;
     float m = abs(2.0f * c - l - r) + abs(2.0f * c - u - d);
+    return m * m;
+}
+
+kernel void laplacianEnergy(texture2d<float, access::read> luma [[texture(0)]],
+                            texture2d<float, access::read> color [[texture(1)]],
+                            texture2d<float, access::write> energy [[texture(2)]],
+                            uint2 gid [[thread_position_in_grid]]) {
     float valid = color.read(gid).a;
-    energy.write(valid > 0.5f ? m * m : 0.0f, gid);
+    energy.write(valid > 0.5f ? modifiedLaplacian(luma, gid) : 0.0f, gid);
+}
+
+// The same measure on a reduced image.
+kernel void reducedEnergy(texture2d<float, access::read> luma [[texture(0)]],
+                          texture2d<float, access::write> energy [[texture(1)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    energy.write(modifiedLaplacian(luma, gid), gid);
+}
+
+// Averages 4x4 blocks.
+kernel void shrinkByFour(texture2d<float, access::read> source [[texture(0)]],
+                         texture2d<float, access::write> target [[texture(1)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    int2 size = int2(source.get_width(), source.get_height());
+    float sum = 0.0f;
+    for (int j = 0; j < 4; j++) {
+        for (int i = 0; i < 4; i++) {
+            sum += source.read(clamped(int2(gid) * 4 + int2(i, j), size)).r;
+        }
+    }
+    target.write(sum / 16.0f, gid);
+}
+
+// Multi-scale focus measure. Detail measured on reduced images finds soft edges
+// that are lost in noise at full size, and its wider reach lets flat areas follow
+// the nearest edges instead of averaging every defocused frame. Those levels are
+// weighted down so that they only decide where the finer ones see nothing.
+// `threshold` is what sensor noise alone produces at each level.
+kernel void combineScales(texture2d<float, access::read> fine [[texture(0)]],
+                          texture2d<float, access::sample> medium [[texture(1)]],
+                          texture2d<float, access::sample> coarse [[texture(2)]],
+                          texture2d<float, access::write> focus [[texture(3)]],
+                          constant float3 &threshold [[buffer(0)]],
+                          uint2 gid [[thread_position_in_grid]]) {
+    constexpr sampler linear(coord::pixel, filter::linear, address::clamp_to_edge);
+    float2 p = float2(gid) + 0.5f;
+    float f = max(fine.read(gid).r - threshold.x, 0.0f);
+    float m = max(medium.sample(linear, p / 4.0f).r - threshold.y, 0.0f);
+    float c = max(coarse.sample(linear, p / 16.0f).r - threshold.z, 0.0f);
+    focus.write(f + 0.1f * m + 0.01f * c, gid);
 }
 
 // One pass of a separable filter with the given weights (2 * radius + 1 of them).
@@ -134,7 +179,7 @@ struct Peak {
     float previous;
     float total;
     float count;
-    float lowest;
+    float padding;
 };
 
 kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
@@ -146,7 +191,7 @@ kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
     bool valid = color.read(gid).a > 0.5f;
     float f = valid ? max(focus.read(gid).r, 0.0f) : 0.0f;
     if (frame == 0) {
-        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, valid ? f : INFINITY};
+        p = Peak{f, 0.0f, -1.0f, -1.0f, f, f, valid ? 1.0f : 0.0f, 0.0f};
         return;
     }
     if (f > p.best) {
@@ -160,7 +205,6 @@ kernel void trackPeak(texture2d<float, access::read> color [[texture(0)]],
     p.previous = f;
     p.total += f;
     p.count += valid ? 1.0f : 0.0f;
-    if (valid) { p.lowest = min(p.lowest, f); }
 }
 
 // Turns the peaks into (depth * confidence, confidence).
@@ -183,7 +227,8 @@ kernel void depthFromPeaks(device const Peak *peaks [[buffer(0)]],
     }
     float mean = p.total / max(p.count, 1.0f);
     float distinct = saturate(1.0f - mean / max(p.best, 1e-12f));
-    float strength = smoothstep(1.5f * noiseFloor, 6.0f * noiseFloor, p.best);
+    // Noise was already subtracted from the focus measure; this fades in what is left.
+    float strength = smoothstep(noiseFloor, 10.0f * noiseFloor, p.best);
     float confidence = strength * distinct * distinct;
     weighted.write(float4(depth * confidence, confidence, 0.0f, 0.0f), gid);
 }

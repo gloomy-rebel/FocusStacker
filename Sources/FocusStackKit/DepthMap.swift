@@ -7,32 +7,11 @@ import Metal
 enum DepthMap {
     /// Confidence at which a pixel's own depth is fully trusted over its surroundings.
     private static let trust: Float = 0.15
-    /// Percentile, over the image, of each pixel's lowest focus value that is
-    /// taken as the level noise alone produces.
-    private static let noisePercentile = 0.1
-
-    /// Estimates the focus value that noise alone produces, from a sparse sample.
-    /// A pixel's lowest value comes from its most defocused (or flat) frame.
-    static func noiseFloor(of peaks: MTLBuffer, pixels: Int) -> Float {
-        let stride = 8  // floats per `Peak` in the shader
-        let values = peaks.contents().bindMemory(to: Float.self, capacity: pixels * stride)
-        var sample: [Float] = []
-        sample.reserveCapacity(pixels / 97 + 1)
-        for pixel in Swift.stride(from: 0, to: pixels, by: 97) {
-            let lowest = values[pixel * stride + 7]
-            if lowest.isFinite { sample.append(lowest) }
-        }
-        guard !sample.isEmpty else { return 1e-10 }
-        sample.sort()
-        return max(sample[Int(Double(sample.count - 1) * noisePercentile)], 1e-10)
-    }
 
     static func build(
         metal: MetalContext, peaks: MTLBuffer, width: Int, height: Int,
         frameCount: Int, smoothing: Int, session: Session
     ) throws -> MTLTexture {
-        let floor = noiseFloor(of: peaks, pixels: width * height)
-
         // Pull-push pyramid of (depth * confidence, confidence).
         var levels = [try metal.makeTexture(.rg32Float, width: width, height: height)]
         let raw = try metal.makeTexture(.rg32Float, width: width, height: height)
@@ -48,7 +27,7 @@ enum DepthMap {
         try metal.run { encoder in
             try encoder.dispatch(
                 "depthFromPeaks", width: width, height: height, textures: [raw], buffers: [peaks]
-            ) { $0.setValue(floor, index: 1) }
+            ) { $0.setValue(session.noise.x, index: 1) }
             try encoder.dispatch("medianDepth", width: width, height: height, textures: [raw, levels[0]])
 
             for i in 1..<levels.count {

@@ -173,17 +173,19 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
 
     let estimate = Registration.estimate(
         reference: Pyramid(raster(scene, width: width, height: height)),
-        moving: Pyramid(raster(moved, width: width, height: height)))
-    #expect(abs(estimate.a - truth.a) < 0.001)
-    #expect(abs(estimate.b - truth.b) < 0.001)
-    #expect(abs(estimate.tx - truth.tx) < 0.15)
-    #expect(abs(estimate.ty - truth.ty) < 0.15)
+        moving: Pyramid(raster(moved.map { 0.9 * $0 }, width: width, height: height)))
+    #expect(abs(estimate.transform.a - truth.a) < 0.001)
+    #expect(abs(estimate.transform.b - truth.b) < 0.001)
+    #expect(abs(estimate.transform.tx - truth.tx) < 0.15)
+    #expect(abs(estimate.transform.ty - truth.ty) < 0.15)
+    #expect(abs(estimate.gain - 0.9) < 0.01)
 }
 
 @Test func chainingStartsAtTheReferenceFrame() {
-    let step = SimilarityTransform(tx: 2, ty: 1)
+    let step = FrameAlignment(transform: SimilarityTransform(tx: 2, ty: 1), gain: 2)
     let chain = Registration.chain([step, step, step], reference: 2)
-    #expect(chain.map(\.tx) == [-4, -2, 0, 2])
+    #expect(chain.map(\.transform.tx) == [-4, -2, 0, 2])
+    #expect(chain.map(\.gain) == [0.25, 0.5, 1, 2])
 }
 
 @Test func commonAreaExcludesPixelsWithoutData() {
