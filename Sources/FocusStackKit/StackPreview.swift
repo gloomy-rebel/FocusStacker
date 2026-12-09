@@ -27,6 +27,8 @@ final class Previewer {
     private let metal: MetalContext
     private let info: PNG.Info
     private let target: MTLTexture
+    /// Same size as `target`: the (depth, coverage) pairs that become its grays.
+    private let depths: MTLTexture
     /// Same layout as `Reduction` in the shaders.
     private let reduction: (SIMD2<Float>, SIMD2<Float>)
 
@@ -38,6 +40,7 @@ final class Previewer {
             .rgba8Unorm,
             width: max(1, Int(Float(area.width) / scale)),
             height: max(1, Int(Float(area.height) / scale)))
+        depths = try metal.makeTexture(.rg32Float, width: target.width, height: target.height)
         reduction = (
             SIMD2(Float(area.x), Float(area.y)),
             SIMD2(Float(area.width) / Float(target.width), Float(area.height) / Float(target.height)))
@@ -75,27 +78,76 @@ final class Previewer {
         try metal.run { encoder in
             try encoder.dispatch(
                 "previewPeaks", width: target.width, height: target.height,
-                textures: [target], buffers: [peaks]
+                textures: [depths], buffers: [peaks]
             ) { compute in
                 compute.setValue(reduction, index: 1)
                 compute.setValue(SIMD2(UInt32(floatsPerPixel), UInt32(info.width)), index: 2)
-                compute.setValue(SIMD2(minimumFocus, Float(frameCount - 1)), index: 3)
+                compute.setValue(minimumFocus, index: 3)
             }
         }
-        return readBack()
+        return shadedDepths(frameCount: frameCount)
     }
 
     /// A finished depth map, with the same shades.
     func depthImage(of depth: MTLTexture, frameCount: Int) throws -> RasterImage {
         try metal.run { encoder in
             try encoder.dispatch(
-                "previewDepth", width: target.width, height: target.height, textures: [depth, target]
-            ) { compute in
-                compute.setValue(reduction, index: 0)
-                compute.setValue(Float(frameCount - 1), index: 1)
+                "previewDepth", width: target.width, height: target.height, textures: [depth, depths]
+            ) { $0.setValue(reduction, index: 0) }
+        }
+        return shadedDepths(frameCount: frameCount)
+    }
+
+    /// The darkest gray of a depth, well apart from the black of "nothing found".
+    private static let darkest: Float = 0.2
+
+    /// Grays for (depth, coverage) samples. The depths present share the scale in
+    /// proportion to the area they cover, so that even close ones can be told
+    /// apart: the earliest is dark gray, the latest white. Coverage fades a pixel
+    /// towards black.
+    static func grays(of samples: [SIMD2<Float>], lastDepth: Float) -> [UInt8] {
+        let bins = 1024
+        let scale = Float(bins - 1) / max(lastDepth, 1)
+        func bin(_ depth: Float) -> Int { min(max(Int((depth * scale).rounded()), 0), bins - 1) }
+        var area = [Float](repeating: 0, count: bins)
+        for sample in samples where sample.y > 0 { area[bin(sample.x)] += sample.y }
+
+        // Where each depth falls among all of them, counting half of its own area.
+        var position = [Float](repeating: 0, count: bins)
+        var below: Float = 0
+        for i in 0..<bins {
+            position[i] = below + area[i] / 2
+            below += area[i]
+        }
+        guard let first = area.firstIndex(where: { $0 > 0 }),
+              let last = area.lastIndex(where: { $0 > 0 }) else {
+            return [UInt8](repeating: 0, count: samples.count)
+        }
+        let span = position[last] - position[first]
+        let shades = position.map { value in
+            span > 0 ? darkest + (1 - darkest) * min(max((value - position[first]) / span, 0), 1) : 1
+        }
+        return samples.map { UInt8((shades[bin($0.x)] * min($0.y, 1) * 255).rounded()) }
+    }
+
+    private func shadedDepths(frameCount: Int) -> RasterImage {
+        let width = depths.width, height = depths.height
+        var samples = [SIMD2<Float>](repeating: .zero, count: width * height)
+        samples.withUnsafeMutableBytes { bytes in
+            depths.getBytes(bytes.baseAddress!, bytesPerRow: width * MemoryLayout<SIMD2<Float>>.stride,
+                            from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        }
+        var data = Data(count: width * height * 4)
+        data.withUnsafeMutableBytes { bytes in
+            for (i, gray) in Self.grays(of: samples, lastDepth: Float(frameCount - 1)).enumerated() {
+                bytes[4 * i] = gray
+                bytes[4 * i + 1] = gray
+                bytes[4 * i + 2] = gray
+                bytes[4 * i + 3] = 255
             }
         }
-        return readBack()
+        return RasterImage(width: width, height: height, bitsPerComponent: 8,
+                           channels: 4, colorSpace: info.colorSpace, data: data)
     }
 
     private func readBack() -> RasterImage {

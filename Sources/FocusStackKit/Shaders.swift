@@ -398,36 +398,36 @@ kernel void previewSums(device const float4 *sums [[buffer(0)]],
     target.write(float4(sum / max(n, 1.0f), 1.0f), gid);
 }
 
-// Shade of a depth in a preview. The first frame stays clearly above the black
-// that means "no detail found yet".
-static float depthShade(float depth, float lastFrame) {
-    return 0.15f + 0.85f * saturate(depth / max(lastFrame, 1.0f));
-}
-
+// A depth thumbnail holds, per pixel, the mean depth of the full size pixels it
+// covers where detail was found, and the fraction of them. The shades of gray are
+// chosen afterwards, from all the depths present.
 kernel void previewPeaks(device const float *peaks [[buffer(0)]],
                          texture2d<float, access::write> target [[texture(0)]],
                          constant Reduction &reduction [[buffer(1)]],
                          constant uint2 &grid [[buffer(2)]],    // floats per pixel, width
-                         constant float2 &range [[buffer(3)]],  // minimum focus, last frame
+                         constant float &minimumFocus [[buffer(3)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint2 first = uint2(reduction.origin + float2(gid) * reduction.step);
     uint2 last = max(uint2(reduction.origin + float2(gid + 1) * reduction.step), first + 1);
     float sum = 0.0f;
+    float found = 0.0f;
     float n = 0.0f;
     for (uint y = first.y; y < last.y; y++) {
         for (uint x = first.x; x < last.x; x++) {
             uint i = (y * grid.y + x) * grid.x;
-            sum += peaks[i] > range.x ? depthShade(peaks[i + 1], range.y) : 0.0f;
+            if (peaks[i] > minimumFocus) {
+                sum += peaks[i + 1];
+                found += 1.0f;
+            }
             n += 1.0f;
         }
     }
-    target.write(float4(float3(sum / max(n, 1.0f)), 1.0f), gid);
+    target.write(float4(sum / max(found, 1.0f), found / max(n, 1.0f), 0.0f, 0.0f), gid);
 }
 
 kernel void previewDepth(texture2d<float, access::read> depth [[texture(0)]],
                          texture2d<float, access::write> target [[texture(1)]],
                          constant Reduction &reduction [[buffer(0)]],
-                         constant float &lastFrame [[buffer(1)]],
                          uint2 gid [[thread_position_in_grid]]) {
     uint2 first = uint2(reduction.origin + float2(gid) * reduction.step);
     uint2 last = max(uint2(reduction.origin + float2(gid + 1) * reduction.step), first + 1);
@@ -436,10 +436,10 @@ kernel void previewDepth(texture2d<float, access::read> depth [[texture(0)]],
     float n = 0.0f;
     for (uint y = first.y; y < last.y; y++) {
         for (uint x = first.x; x < last.x; x++) {
-            sum += depthShade(depth.read(uint2(x, y)).r, lastFrame);
+            sum += depth.read(uint2(x, y)).r;
             n += 1.0f;
         }
     }
-    target.write(float4(float3(sum / max(n, 1.0f)), 1.0f), gid);
+    target.write(float4(sum / max(n, 1.0f), 1.0f, 0.0f, 0.0f), gid);
 }
 """

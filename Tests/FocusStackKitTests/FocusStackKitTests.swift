@@ -355,11 +355,23 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
     }
     // Once all frames are in, each third has the shade of its own frame.
     let found = canvases[2]
-    for (band, expected) in [0.15, 0.575, 1.0].enumerated() {
+    for (band, expected) in [0.2, 0.6, 1.0].enumerated() {
         #expect(abs(shade(found, band: band) - expected) < 0.1, "band \(band): \(shade(found, band: band))")
     }
-    // The first canvas knows only about the first frame.
-    #expect(shade(canvases[0], band: 0) < 0.2 && shade(canvases[0], band: 2) < 0.2)
+    // The first canvas knows only about the first frame, so nothing is later than it.
+    #expect(shade(canvases[0], band: 0) > 0.9)
+}
+
+@Test func depthGraysSpreadOverTheDepthsPresent() {
+    // Three neighboring frames near the end of a long series, and a pixel without detail.
+    let samples: [SIMD2<Float>] = [[40, 1], [41, 1], [42, 1], [0, 0]]
+    #expect(Previewer.grays(of: samples, lastDepth: 51) == [51, 153, 255, 0])
+    // The depth that covers more area gets more of the scale around it.
+    let uneven = Previewer.grays(of: [[10, 1], [20, 1], [30, 1], [30, 1], [30, 1], [30, 1]], lastDepth: 51)
+    #expect(uneven[1] - uneven[0] < uneven[2] - uneven[1])
+    // Partly covered pixels fade towards black, and no detail at all is black.
+    #expect(Previewer.grays(of: [[5, 0.5], [6, 1]], lastDepth: 51) == [26, 255])
+    #expect(Previewer.grays(of: [[0, 0]], lastDepth: 51) == [0])
 }
 
 @Test func languageCanBeChangedWhileRunning() {
