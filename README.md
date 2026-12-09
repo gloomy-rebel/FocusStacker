@@ -1,22 +1,79 @@
-<img src="Resources/Logo.svg" width="128" alt="Logo de Focus Stacker">
+<p align="center">
+  <img src="Resources/Logo.svg" width="144" alt="Logo de Focus Stacker">
+</p>
 
-# Focus Stacker
+<h1 align="center">Focus Stacker</h1>
 
-Focus stacking en macOS con Swift y Metal, sin librerías de terceros. Combina
-varias fotos de una misma escena, cada una enfocada a una distancia distinta, en
-una sola imagen nítida. Lee fotos **RAW** de cámara y los formatos de imagen
-habituales, y guarda en TIFF, PNG, JPEG, HEIC, AVIF, PSD, JPEG 2000 u OpenEXR. Todo
-con las bibliotecas de Apple (ImageIO y Core Image).
+<p align="center">
+  <strong>De veinte fotos a medias, una imagen nítida de principio a fin.</strong><br>
+  Focus stacking nativo para macOS, con Swift y Metal. Sin librerías de terceros.
+</p>
+
+<p align="center">
+  <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-000000?logo=apple&logoColor=white">
+  <img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-F05138?logo=swift&logoColor=white">
+  <img alt="Metal" src="https://img.shields.io/badge/GPU-Metal-8A8A8A">
+  <img alt="Sin dependencias" src="https://img.shields.io/badge/dependencias-0-2EA44F">
+  <img alt="Español e inglés" src="https://img.shields.io/badge/idioma-ES%20%C2%B7%20EN-1F6FEB">
+</p>
+
+<p align="center">
+  <a href="#empezar-en-un-minuto">Empezar</a> ·
+  <a href="#retoque">Retoque</a> ·
+  <a href="#formatos">Formatos</a> ·
+  <a href="#línea-de-comandos">Línea de comandos</a> ·
+  <a href="#cómo-funciona">Cómo funciona</a>
+</p>
+
+<p align="center">
+  <img src="docs/img/03-resultado.png" width="900" alt="Focus Stacker mostrando el resultado de apilar 18 fotos">
+</p>
+
+Con un objetivo macro o un diafragma abierto, solo una franja de la escena sale
+enfocada. Haz una serie de fotos moviendo el plano de enfoque, ábrela en Focus
+Stacker y obtén una sola imagen donde todo está nítido. Después, si algún detalle
+no te convence, **retócalo con pinceles** copiando de la foto que mejor lo tiene.
+
+## Por qué te va a gustar
+
+- **Rápido, y en tu GPU.** Todo el cálculo corre en Metal. Con 52 fotos de
+  3014×4599 píxeles, los tres métodos terminan en 17 a 24 segundos en este equipo.
+- **Tres métodos, tú eliges.** Media ponderada, mapa de profundidad y pirámide
+  (A, B y C, en el espíritu de Helicon Focus, pero con algoritmos propios).
+- **Ves cómo nace la imagen.** Mientras apila, la app te enseña la foto que entra y
+  el resultado tal como va quedando, o el mapa de profundidad.
+- **Retoque de verdad.** Pinceles de copia, clonado y borrador con tamaño, dureza,
+  tolerancia de color y brillo; deshacer por pincelada u operación; origen de cada
+  píxel a la vista.
+- **RAW de cámara.** Revela los RAW que entienden las bibliotecas de Apple, con el
+  balance de blancos y los ajustes de la foto central bloqueados para toda la serie.
+- **Formatos fotográficos.** Entrada y salida en TIFF, PNG, JPEG, HEIC y más; sale
+  en 16 bits donde el formato lo permite, y copia los datos de cámara y el GPS solo
+  si tú lo activas.
+- **Tu trabajo no se pierde.** Guarda el proyecto (`.fsproj`) y sigue otro día, con
+  el historial de pinceladas incluido.
+- **App y terminal.** La misma librería sirve a la app de escritorio y a la
+  herramienta `focusstack`, para procesar series por lotes.
+- **En tu idioma.** Español e inglés.
+- **Cero dependencias.** Solo ImageIO, Core Image, Metal y SwiftUI.
+
+<p align="center">
+  <img src="docs/img/02-apilando.png" width="440" alt="La app enseña la foto que se incorpora y el resultado en curso">
+  <img src="docs/img/04-retoque.png" width="440" alt="Vista de retoque con la foto de origen y el resultado en paneles sincronizados">
+</p>
+<p align="center"><sub>Izquierda: el apilado en marcha. Derecha: el retoque con dos paneles sincronizados.</sub></p>
 
 Implementa tres métodos inspirados en los A, B y C de Helicon Focus. Son
 implementaciones propias: los algoritmos de Helicon son propietarios.
 
-## Requisitos
+## Empezar en un minuto
+
+### Requisitos
 
 - macOS 14 o posterior, con una GPU compatible con Metal.
 - Swift 6 (Xcode 16 o posterior) para compilar.
 
-## App
+### Compilar y abrir
 
 ```bash
 ./scripts/build-app.sh
@@ -30,7 +87,9 @@ open "build/Focus Stacker.app"
 2. Elige el método y ajusta radio y suavizado (el método C no usa el radio).
 3. Pulsa **Apilar** (*Stack*).
 4. Revisa el resultado (doble clic: píxeles reales; pellizco o ⌘ + rueda: zoom).
-5. Guárdalo con **Guardar…** (*Save…*, ⌘S): en el diálogo se elige el formato y,
+5. ¿Algo no te convence? Abre la vista **Retoque** (*Retouch*) y pinta con la foto
+   que mejor lo tenga (más abajo).
+6. Guárdalo con **Guardar…** (*Save…*, ⌘S): en el diálogo se elige el formato y,
    en los que pierden calidad, cuánta.
 
 ### Animación del apilado
