@@ -134,6 +134,7 @@ private struct ParameterPanel: View {
                     Picker(localized("Method", "Método"), selection: $model.options.method) {
                         Text(localized("A: weighted average", "A: media ponderada")).tag(StackMethod.weightedAverage)
                         Text(localized("B: depth map", "B: mapa de profundidad")).tag(StackMethod.depthMap)
+                        Text(localized("C: pyramid", "C: pirámide")).tag(StackMethod.pyramid)
                     }
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
@@ -141,7 +142,10 @@ private struct ParameterPanel: View {
 
                 ParameterSlider(
                     title: localized("Radius", "Radio"), value: $model.options.radius, range: StackOptions.radiusRange,
-                    help: localized("Area analyzed to measure sharpness", "Área que se analiza para medir la nitidez"))
+                    help: model.options.method == .pyramid
+                        ? localized("Method C does not use it", "El método C no lo usa")
+                        : localized("Area analyzed to measure sharpness", "Área que se analiza para medir la nitidez"))
+                    .disabled(model.options.method == .pyramid)
                 ParameterSlider(
                     title: localized("Smoothing", "Suavizado"), value: $model.options.smoothing, range: StackOptions.smoothingRange,
                     help: localized("Softens the transitions between photos", "Suaviza las transiciones entre fotos"))
