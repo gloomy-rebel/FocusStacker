@@ -170,18 +170,6 @@ final class PyramidFusion {
         noise[min(index, noise.count - 1)]
     }
 
-    /// For the depth map animation: records, in pairs of (activity, frame), the
-    /// most active frame of every pixel. Call right after `add`.
-    func trackSharpest(frame index: Int, peaks: MTLBuffer, _ encoder: MetalContext.Encoder) throws {
-        try encoder.dispatch(
-            "trackSharpest", width: output.width, height: output.height,
-            textures: [bands[0].activity], buffers: [peaks]
-        ) { $0.setValue(Int32(index), index: 1) }
-    }
-
-    /// Activity of the finest level below which the animation shows nothing.
-    var minimumFocus: Float { 0.25 * noise[0] }
-
     /// Rebuilds the image of the frames added so far into `output`. It only reads
     /// what has been accumulated, so more frames can be added afterwards.
     func collapse(_ encoder: MetalContext.Encoder) throws {

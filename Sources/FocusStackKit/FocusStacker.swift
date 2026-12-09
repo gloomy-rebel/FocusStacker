@@ -309,29 +309,43 @@ public final class FocusStacker {
         progress: ProgressHandler, isCancelled: CancellationCheck,
         previewer: Previewer?, previewStyle: PreviewStyle, preview: PreviewHandler?
     ) throws -> StackResult {
-        let session = try Session(metal: metal, info: info, options: options)
+        // The depth map animation uses the sharpness measure of A and B. The fusion
+        // does not, so the radius is not taken from the options.
+        var measuring = options
+        measuring.radius = StackOptions().radius
+        let session = try Session(metal: metal, info: info, options: measuring)
         let fusion = try PyramidFusion(session: session, smoothing: options.smoothing)
-        // Noise is sampled at both ends and the middle of the stack, as in A and B.
-        for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
-            try fusion.measureNoise(of: PNG.load(url))
-        }
+        // For every pixel, the best sharpness so far and the frame that has it.
         let peaks = preview != nil && previewStyle == .depthMap
             ? try metal.makeBuffer(length: info.width * info.height * MemoryLayout<SIMD2<Float>>.stride)
             : nil
+        // Noise is sampled at both ends and the middle of the stack, as in A and B.
+        for url in [frames[0], frames[frames.count / 2], frames[frames.count - 1]] {
+            let sample = try PNG.load(url)
+            try fusion.measureNoise(of: sample)
+            if peaks != nil { session.noise = simd_max(session.noise, try session.noiseLevel(of: sample)) }
+        }
 
         try forEachFrame(frames, isCancelled: isCancelled) { index, frame in
             session.upload(frame)
             try metal.run { encoder in
                 try session.warp(alignments[index], encoder)
+                if let peaks {
+                    // Before the fusion, which reuses the textures of the measure.
+                    try session.measureFocus(smoothing: 0, encoder)
+                    try encoder.dispatch(
+                        "trackSharpest", width: info.width, height: info.height,
+                        textures: [session.focus], buffers: [peaks]
+                    ) { $0.setValue(Int32(index), index: 1) }
+                }
                 try fusion.add(frame: index, encoder)
-                if let peaks { try fusion.trackSharpest(frame: index, peaks: peaks, encoder) }
             }
             if let preview, let previewer {
                 let canvas: RasterImage
                 if let peaks {
                     canvas = try previewer.depthImage(
                         ofPeaks: peaks, floatsPerPixel: 2, frameCount: frames.count,
-                        minimumFocus: fusion.minimumFocus)
+                        minimumFocus: 0.15 * session.noise.x)
                 } else {
                     try metal.run { try fusion.collapse($0) }
                     canvas = try previewer.image(of: fusion.output)

@@ -491,13 +491,14 @@ kernel void collapseFinest(texture2d<float, access::read> coarse [[texture(0)]],
     target.write(float4(saturate(c), 1.0f), gid);
 }
 
-// For the depth map animation: the most active frame of every pixel.
-kernel void trackSharpest(texture2d<float, access::read> activity [[texture(0)]],
+// For the depth map animation: the sharpest frame of every pixel, in pairs of
+// (sharpness, frame).
+kernel void trackSharpest(texture2d<float, access::read> focus [[texture(0)]],
                           device float2 *peaks [[buffer(0)]],
                           constant int &frame [[buffer(1)]],
                           uint2 gid [[thread_position_in_grid]]) {
-    float value = activity.read(gid).r;
-    uint i = gid.y * activity.get_width() + gid.x;
+    float value = focus.read(gid).r;
+    uint i = gid.y * focus.get_width() + gid.x;
     if (frame == 0) {
         peaks[i] = float2(value, 0.0f);
     } else if (value > peaks[i].x) {
