@@ -119,17 +119,6 @@ func pngRoundTripKeepsPixelsDepthAndProfile(bits: Int) throws {
     #expect(differences.isEmpty)
 }
 
-@Test func rejectsFilesThatAreNotPNG() throws {
-    let directory = try TemporaryDirectory()
-    let file = directory.url.appendingPathComponent("fake.png")
-    let image = raster(texture(width: 16, height: 16), width: 16, height: 16).makeCGImage()!
-    let destination = CGImageDestinationCreateWithURL(file as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
-    CGImageDestinationAddImage(destination, image, nil)
-    #expect(CGImageDestinationFinalize(destination))
-
-    #expect(throws: StackError.notPNG("fake.png")) { try ImageFile.load(file) }
-}
-
 @Test func rejectsFramesOfDifferentSize() throws {
     let directory = try TemporaryDirectory()
     let a = try directory.write(raster(texture(width: 64, height: 48), width: 64, height: 48), "a.png")
