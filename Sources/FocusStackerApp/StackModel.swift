@@ -20,6 +20,7 @@ final class StackModel {
             loadSelectedFrame()
         }
     }
+    let settings = AppSettings()
     var options = StackOptions()
     var preview = Preview.frame
 
@@ -32,9 +33,13 @@ final class StackModel {
     private(set) var isProcessing = false
     private(set) var progress: StackProgress?
     private(set) var snapshot: Snapshot?
-    private(set) var status = localized(
-        "Open a folder of PNG images or drag it onto the window.",
-        "Abre una carpeta con imágenes PNG o arrástrala a la ventana.")
+    /// The animation of the run in progress.
+    private(set) var animation = PreviewStyle.depthMap
+    /// The status line, worded when drawn so that it follows the language.
+    private(set) var status: () -> String = {
+        localized("Open a folder of PNG images or drag it onto the window.",
+                  "Abre una carpeta con imágenes PNG o arrástrala a la ventana.")
+    }
     var errorMessage: String?
 
     /// Alignment only depends on the frames, so it is reused between runs.
@@ -76,7 +81,8 @@ final class StackModel {
             depthMap = nil
             depthImage = nil
             selectedFrame = frames.first
-            status = localized("\(frames.count) images loaded.", "\(frames.count) imágenes cargadas.")
+            let count = frames.count
+            status = { localized("\(count) images loaded.", "\(count) imágenes cargadas.") }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -105,10 +111,11 @@ final class StackModel {
         isProcessing = true
         progress = nil
         snapshot = nil
-        status = localized("Processing…", "Procesando…")
+        status = { localized("Processing…", "Procesando…") }
+        animation = settings.animation
         let flag = CancellationFlag()
         cancellation = flag
-        let frames = frames, options = options, cached = alignments
+        let frames = frames, options = options, cached = alignments, style = animation
         let started = Date()
 
         let (updates, continuation) = AsyncStream.makeStream(
@@ -121,6 +128,7 @@ final class StackModel {
                 frames, options: options, alignments: cached,
                 progress: { continuation.yield(Update(progress: $0, snapshot: latest)) },
                 isCancelled: { flag.isCancelled },
+                previewStyle: style,
                 preview: { latest = Snapshot($0) })
             return Output(result: output, image: output.image.makeCGImage(), depth: output.depthMap?.makeCGImage())
         }
@@ -138,14 +146,17 @@ final class StackModel {
                 depthMap = output.result.depthMap
                 depthImage = output.depth
                 preview = .result
-                status = String(format: localized("Method %@ · %d×%d · %.1f s", "Método %@ · %d×%d · %.1f s"),
-                                options.method.rawValue.uppercased(),
-                                output.result.image.width, output.result.image.height,
-                                Date().timeIntervalSince(started))
+                let method = options.method.rawValue.uppercased()
+                let width = output.result.image.width, height = output.result.image.height
+                let seconds = Date().timeIntervalSince(started)
+                status = {
+                    String(format: localized("Method %@ · %d×%d · %.1f s", "Método %@ · %d×%d · %.1f s"),
+                           method, width, height, seconds)
+                }
             } catch StackError.cancelled {
-                status = localized("Processing cancelled.", "Proceso cancelado.")
+                status = { localized("Processing cancelled.", "Proceso cancelado.") }
             } catch {
-                status = localized("Processing could not be completed.", "No se pudo completar el proceso.")
+                status = { localized("Processing could not be completed.", "No se pudo completar el proceso.") }
                 errorMessage = error.localizedDescription
             }
             isProcessing = false
@@ -157,7 +168,7 @@ final class StackModel {
 
     func cancel() {
         cancellation?.cancel()
-        status = localized("Cancelling…", "Cancelando…")
+        status = { localized("Cancelling…", "Cancelando…") }
     }
 
     // MARK: - Output
@@ -174,13 +185,13 @@ final class StackModel {
             errorMessage = localized("An input image cannot be overwritten.", "No se puede sobrescribir una imagen de entrada.")
             return
         }
-        status = localized("Saving…", "Guardando…")
+        status = { localized("Saving…", "Guardando…") }
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try PNG.write(image, to: url) }.value
-                status = localized("Saved to \(url.path)", "Guardado en \(url.path)")
+                status = { localized("Saved to \(url.path)", "Guardado en \(url.path)") }
             } catch {
-                status = localized("Could not save.", "No se pudo guardar.")
+                status = { localized("Could not save.", "No se pudo guardar.") }
                 errorMessage = error.localizedDescription
             }
         }

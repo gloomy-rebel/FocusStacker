@@ -12,7 +12,7 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 viewer
                 Divider()
-                SettingsPanel(model: model)
+                ParameterPanel(model: model)
                     .frame(width: 270)
             }
         }
@@ -48,7 +48,8 @@ struct ContentView: View {
                     ProcessingView(
                         snapshot: snapshot,
                         frameName: model.frames[snapshot.frameIndex].lastPathComponent,
-                        frameCount: model.frames.count)
+                        frameCount: model.frames.count,
+                        style: model.animation)
                 } else if let image = model.shownImage {
                     ZoomableImageView(image: image)
                 } else if model.frames.isEmpty {
@@ -72,7 +73,7 @@ struct ContentView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             Divider()
-            Text(model.status)
+            Text(model.status())
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
@@ -115,11 +116,15 @@ private struct FrameList: View {
             Button(localized("Open", "Abrir"), systemImage: "folder") { model.showOpenPanel() }
                 .help(localized("Open a folder or PNG images", "Abrir carpeta o imágenes PNG"))
                 .disabled(model.isProcessing)
+            SettingsLink {
+                Label(localized("Settings", "Configuración"), systemImage: "gearshape")
+            }
+            .help(localized("Settings", "Configuración"))
         }
     }
 }
 
-private struct SettingsPanel: View {
+private struct ParameterPanel: View {
     @Bindable var model: StackModel
 
     var body: some View {

@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The languages of the interface. English is the default.
 public enum Language: String, CaseIterable, Sendable {
@@ -13,8 +14,14 @@ public enum Language: String, CaseIterable, Sendable {
         return match.flatMap(Language.init(rawValue:)) ?? .english
     }
 
-    /// The language of this run.
-    public static let current = preferred()
+    private static let selection = OSAllocatedUnfairLock(initialState: preferred())
+
+    /// The language of the texts. It starts as the preferred one and can be
+    /// changed while running.
+    public static var current: Language {
+        get { selection.withLock { $0 } }
+        set { selection.withLock { $0 = newValue } }
+    }
 }
 
 /// The text for the current language. Messages are written as pairs, next to

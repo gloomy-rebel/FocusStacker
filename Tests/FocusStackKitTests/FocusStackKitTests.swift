@@ -310,6 +310,16 @@ func depthPreviewShadesFollowTheFocusOrder(method: StackMethod) throws {
     #expect(shade(canvases[0], band: 0) < 0.2 && shade(canvases[0], band: 2) < 0.2)
 }
 
+@Test func languageCanBeChangedWhileRunning() {
+    let original = Language.current
+    defer { Language.current = original }
+    Language.current = .spanish
+    #expect(localized("Open", "Abrir") == "Abrir")
+    #expect(StackError.cancelled.errorDescription == "Proceso cancelado.")
+    Language.current = .english
+    #expect(StackError.cancelled.errorDescription == "Processing cancelled.")
+}
+
 @Test func stackingCanBeCancelled() throws {
     let directory = try TemporaryDirectory()
     let image = raster(texture(width: 64, height: 48), width: 64, height: 48)

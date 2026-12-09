@@ -10,6 +10,8 @@ struct FocusStackerApp: App {
     var body: some Scene {
         Window("FocusStacker", id: "main") {
             ContentView(model: model)
+                // Rebuilds the texts when the language changes.
+                .id(model.settings.language)
                 .frame(minWidth: 940, minHeight: 600)
                 .task {
                     // `open FocusStacker.app --args <folder>` loads a folder at launch.
@@ -31,6 +33,11 @@ struct FocusStackerApp: App {
                 Button(localized("Save Depth Map…", "Guardar mapa de profundidad…")) { model.showSavePanel(depthMap: true) }
                     .disabled(model.depthMap == nil || model.isProcessing)
             }
+        }
+
+        Settings {
+            PreferencesView(settings: model.settings)
+                .id(model.settings.language)
         }
     }
 }

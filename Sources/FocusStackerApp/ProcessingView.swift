@@ -15,11 +15,13 @@ struct Snapshot: @unchecked Sendable {
     }
 }
 
-/// The stack as it happens: the frame being added next to the result so far.
+/// The stack as it happens: the frame being added next to the depth map or the
+/// result so far.
 struct ProcessingView: View {
     let snapshot: Snapshot
     let frameName: String
     let frameCount: Int
+    let style: PreviewStyle
 
     var body: some View {
         GeometryReader { geometry in
@@ -28,7 +30,9 @@ struct ProcessingView: View {
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
                 pane(snapshot.frame, title: "\(localized("Photo", "Foto")) \(snapshot.frameIndex + 1)/\(frameCount) · \(frameName)")
-                pane(snapshot.canvas, title: localized("Result so far", "Resultado en curso"))
+                pane(snapshot.canvas, title: style == .depthMap
+                    ? localized("Depth map", "Mapa de profundidad")
+                    : localized("Result so far", "Resultado en curso"))
             }
         }
         .padding(10)
