@@ -27,8 +27,8 @@ struct ProcessingView: View {
                 ? AnyLayout(VStackLayout(spacing: 10))
                 : AnyLayout(HStackLayout(spacing: 10))
             layout {
-                pane(snapshot.frame, title: "Foto \(snapshot.frameIndex + 1)/\(frameCount) · \(frameName)")
-                pane(snapshot.composite, title: "Resultado en curso")
+                pane(snapshot.frame, title: "\(localized("Photo", "Foto")) \(snapshot.frameIndex + 1)/\(frameCount) · \(frameName)")
+                pane(snapshot.composite, title: localized("Result so far", "Resultado en curso"))
             }
         }
         .padding(10)

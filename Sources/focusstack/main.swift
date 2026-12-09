@@ -1,7 +1,21 @@
 import FocusStackKit
 import Foundation
 
-let usage = """
+let usage = localized("""
+Usage: focusstack <folder | file.png ...> -o output.png [options]
+
+  -o, --output <file>        output PNG (required)
+  -m, --method <a|b>         a: weighted average (default); b: depth map
+  -r, --radius <n>           radius of the sharpness measure, \(StackOptions.radiusRange) (default 8)
+  -s, --smoothing <n>        smoothing, \(StackOptions.smoothingRange) (default 4)
+      --depth-map <file>     save the depth map (method b only)
+      --no-align             do not align the images
+      --no-crop              do not crop to the common area after aligning
+  -h, --help                 show this help
+
+The images of a folder are sorted by name. Method b needs that order to be the
+focus order (near to far or the other way round).
+""", """
 Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
 
   -o, --output <archivo>     PNG de salida (obligatorio)
@@ -15,7 +29,7 @@ Uso: focusstack <carpeta | archivo.png ...> -o salida.png [opciones]
 
 Las imágenes de una carpeta se ordenan por nombre. El método b necesita que
 ese orden sea el de enfoque (de cerca a lejos o al revés).
-"""
+""")
 
 struct Arguments {
     var inputs: [String] = []
@@ -29,12 +43,17 @@ func parse(_ raw: [String]) throws -> Arguments {
     var iterator = raw.makeIterator()
 
     func value(for flag: String) throws -> String {
-        guard let next = iterator.next() else { throw StackError.invalidOption("Falta el valor de \(flag).") }
+        guard let next = iterator.next() else {
+            throw StackError.invalidOption(localized("Missing value for \(flag).", "Falta el valor de \(flag)."))
+        }
         return next
     }
     func number(for flag: String) throws -> Int {
         let text = try value(for: flag)
-        guard let parsed = Int(text) else { throw StackError.invalidOption("\(flag) necesita un entero, no «\(text)».") }
+        guard let parsed = Int(text) else {
+            throw StackError.invalidOption(localized(
+                "\(flag) needs an integer, not “\(text)”.", "\(flag) necesita un entero, no «\(text)»."))
+        }
         return parsed
     }
 
@@ -48,7 +67,8 @@ func parse(_ raw: [String]) throws -> Arguments {
         case "-m", "--method":
             let name = try value(for: argument)
             guard let method = StackMethod(rawValue: name.lowercased()) else {
-                throw StackError.invalidOption("Método desconocido: «\(name)». Usa a o b.")
+                throw StackError.invalidOption(localized(
+                    "Unknown method: “\(name)”. Use a or b.", "Método desconocido: «\(name)». Usa a o b."))
             }
             arguments.options.method = method
         case "-r", "--radius":
@@ -61,8 +81,11 @@ func parse(_ raw: [String]) throws -> Arguments {
             arguments.options.align = false
         case "--no-crop":
             arguments.options.crop = false
+        case "-AppleLanguages":
+            // The standard macOS override; `Locale` has already read it.
+            _ = try value(for: argument)
         default:
-            if argument.hasPrefix("-") { throw StackError.invalidOption("Opción desconocida: \(argument)") }
+            if argument.hasPrefix("-") { throw StackError.invalidOption(localized("Unknown option: \(argument)", "Opción desconocida: \(argument)")) }
             arguments.inputs.append(argument)
         }
     }
@@ -85,11 +108,13 @@ func frames(from inputs: [String]) throws -> [URL] {
 func outputURL(_ path: String, inputs: [URL]) throws -> URL {
     let url = URL(fileURLWithPath: path).standardizedFileURL
     guard url.pathExtension.lowercased() == "png" else {
-        throw StackError.invalidOption("La salida debe terminar en .png: \(path)")
+        throw StackError.invalidOption(localized("The output must end in .png: \(path)", "La salida debe terminar en .png: \(path)"))
     }
     let target = url.resolvingSymlinksInPath().path.lowercased()
     if inputs.contains(where: { $0.standardizedFileURL.resolvingSymlinksInPath().path.lowercased() == target }) {
-        throw StackError.invalidOption("La salida no puede sobrescribir una imagen de entrada: \(path)")
+        throw StackError.invalidOption(localized(
+            "The output cannot overwrite an input image: \(path)",
+            "La salida no puede sobrescribir una imagen de entrada: \(path)"))
     }
     try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
     return url
@@ -106,7 +131,8 @@ do {
         exit(2)
     }
     if arguments.depthMap != nil && arguments.options.method != .depthMap {
-        throw StackError.invalidOption("--depth-map solo se puede usar con --method b.")
+        throw StackError.invalidOption(localized(
+            "--depth-map can only be used with --method b.", "--depth-map solo se puede usar con --method b."))
     }
 
     let inputs = try frames(from: arguments.inputs)
@@ -116,11 +142,12 @@ do {
     let start = Date()
     let interactive = isatty(STDERR_FILENO) != 0
     let stacker = try FocusStacker()
-    log("\(inputs.count) imágenes, método \(arguments.options.method.rawValue.uppercased())")
+    let method = arguments.options.method.rawValue.uppercased()
+    log(localized("\(inputs.count) images, method \(method)", "\(inputs.count) imágenes, método \(method)"))
 
     let result = try stacker.stack(inputs, options: arguments.options, progress: { progress in
         let finished = progress.completed == progress.total
-        let line = "\(progress.stage.rawValue) \(progress.completed)/\(progress.total)"
+        let line = "\(progress.stage.name) \(progress.completed)/\(progress.total)"
         if interactive {
             log("\r\(line)   ", terminator: finished ? "\n" : "")
         } else if finished {
@@ -130,7 +157,7 @@ do {
 
     try PNG.write(result.image, to: imageURL)
     if let depthURL, let depth = result.depthMap { try PNG.write(depth, to: depthURL) }
-    log(String(format: "Guardado %@ (%d×%d) en %.1f s",
+    log(String(format: localized("Saved %@ (%d×%d) in %.1f s", "Guardado %@ (%d×%d) en %.1f s"),
                imageURL.path, result.image.width, result.image.height, Date().timeIntervalSince(start)))
 } catch {
     log("Error: \(error.localizedDescription)")

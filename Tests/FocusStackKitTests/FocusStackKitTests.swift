@@ -257,6 +257,20 @@ func previewsFollowTheStackWithoutChangingIt(method: StackMethod) throws {
     #expect(difference <= 1)
 }
 
+@Test(arguments: [
+    (["es-MX"], Language.spanish),
+    (["es-ES", "en-US"], .spanish),
+    (["en-MX", "es-MX"], .english),
+    (["fr-FR"], .english),
+    (["ca-ES"], .english),
+    (["zh-Hans-CN", "ja-JP"], .english),
+    (["fr-FR", "es-ES"], .spanish),
+    ([], .english),
+])
+func languageFollowsTheSystemAndDefaultsToEnglish(preferences: [String], expected: Language) {
+    #expect(Language.preferred(from: preferences) == expected)
+}
+
 @Test func stackingCanBeCancelled() throws {
     let directory = try TemporaryDirectory()
     let image = raster(texture(width: 64, height: 48), width: 64, height: 48)

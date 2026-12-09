@@ -34,18 +34,29 @@ public struct StackOptions: Equatable, Sendable {
 
     func validate() throws {
         guard Self.radiusRange.contains(radius) else {
-            throw StackError.invalidOption("El radio debe estar entre \(Self.radiusRange.lowerBound) y \(Self.radiusRange.upperBound).")
+            throw StackError.invalidOption(localized(
+                "The radius must be between \(Self.radiusRange.lowerBound) and \(Self.radiusRange.upperBound).",
+                "El radio debe estar entre \(Self.radiusRange.lowerBound) y \(Self.radiusRange.upperBound)."))
         }
         guard Self.smoothingRange.contains(smoothing) else {
-            throw StackError.invalidOption("El suavizado debe estar entre \(Self.smoothingRange.lowerBound) y \(Self.smoothingRange.upperBound).")
+            throw StackError.invalidOption(localized(
+                "The smoothing must be between \(Self.smoothingRange.lowerBound) and \(Self.smoothingRange.upperBound).",
+                "El suavizado debe estar entre \(Self.smoothingRange.lowerBound) y \(Self.smoothingRange.upperBound)."))
         }
     }
 }
 
 public struct StackProgress: Sendable {
-    public enum Stage: String, Sendable {
-        case aligning = "Alineando"
-        case stacking = "Apilando"
+    public enum Stage: Sendable {
+        case aligning
+        case stacking
+
+        public var name: String {
+            switch self {
+            case .aligning: localized("Aligning", "Alineando")
+            case .stacking: localized("Stacking", "Apilando")
+            }
+        }
     }
 
     public let stage: Stage
@@ -254,19 +265,21 @@ public final class FocusStacker {
         guard frames.count >= 2 else { throw StackError.notEnoughFrames }
         let first = try PNG.info(at: frames[0])
         guard first.width <= 16384, first.height <= 16384 else {
-            throw StackError.invalidOption("Las imágenes superan los 16384 píxeles por lado que admite la GPU.")
+            throw StackError.invalidOption(localized(
+                "The images exceed the 16384 pixels per side supported by the GPU.",
+                "Las imágenes superan los 16384 píxeles por lado que admite la GPU."))
         }
         for url in frames.dropFirst() {
             let info = try PNG.info(at: url)
             let name = url.lastPathComponent
             if info.width != first.width || info.height != first.height {
-                throw StackError.mismatchedFrame(name, reason: "tamaño \(info.width)×\(info.height)")
+                throw StackError.mismatchedFrame(name, reason: localized("size \(info.width)×\(info.height)", "tamaño \(info.width)×\(info.height)"))
             }
             if info.bitsPerComponent != first.bitsPerComponent {
-                throw StackError.mismatchedFrame(name, reason: "\(info.bitsPerComponent) bits por canal")
+                throw StackError.mismatchedFrame(name, reason: localized("\(info.bitsPerComponent) bits per channel", "\(info.bitsPerComponent) bits por canal"))
             }
             if info.colorSpace.copyICCData() != first.colorSpace.copyICCData() {
-                throw StackError.mismatchedFrame(name, reason: "perfil de color distinto")
+                throw StackError.mismatchedFrame(name, reason: localized("different color profile", "perfil de color distinto"))
             }
         }
         return first

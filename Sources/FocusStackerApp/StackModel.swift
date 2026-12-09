@@ -32,7 +32,9 @@ final class StackModel {
     private(set) var isProcessing = false
     private(set) var progress: StackProgress?
     private(set) var snapshot: Snapshot?
-    private(set) var status = "Abre una carpeta con imágenes PNG o arrástrala a la ventana."
+    private(set) var status = localized(
+        "Open a folder of PNG images or drag it onto the window.",
+        "Abre una carpeta con imágenes PNG o arrástrala a la ventana.")
     var errorMessage: String?
 
     /// Alignment only depends on the frames, so it is reused between runs.
@@ -55,7 +57,7 @@ final class StackModel {
         panel.canChooseFiles = true
         panel.allowsMultipleSelection = true
         panel.allowedContentTypes = [.png]
-        panel.message = "Elige una carpeta o varias imágenes PNG"
+        panel.message = localized("Choose a folder or several PNG images", "Elige una carpeta o varias imágenes PNG")
         if panel.runModal() == .OK { open(panel.urls) }
     }
 
@@ -74,7 +76,7 @@ final class StackModel {
             depthMap = nil
             depthImage = nil
             selectedFrame = frames.first
-            status = "\(frames.count) imágenes cargadas."
+            status = localized("\(frames.count) images loaded.", "\(frames.count) imágenes cargadas.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -103,7 +105,7 @@ final class StackModel {
         isProcessing = true
         progress = nil
         snapshot = nil
-        status = "Procesando…"
+        status = localized("Processing…", "Procesando…")
         let flag = CancellationFlag()
         cancellation = flag
         let frames = frames, options = options, cached = alignments
@@ -136,13 +138,14 @@ final class StackModel {
                 depthMap = output.result.depthMap
                 depthImage = output.depth
                 preview = .result
-                status = String(format: "Método %@ · %d×%d · %.1f s", options.method.rawValue.uppercased(),
+                status = String(format: localized("Method %@ · %d×%d · %.1f s", "Método %@ · %d×%d · %.1f s"),
+                                options.method.rawValue.uppercased(),
                                 output.result.image.width, output.result.image.height,
                                 Date().timeIntervalSince(started))
             } catch StackError.cancelled {
-                status = "Proceso cancelado."
+                status = localized("Processing cancelled.", "Proceso cancelado.")
             } catch {
-                status = "No se pudo completar el proceso."
+                status = localized("Processing could not be completed.", "No se pudo completar el proceso.")
                 errorMessage = error.localizedDescription
             }
             isProcessing = false
@@ -154,7 +157,7 @@ final class StackModel {
 
     func cancel() {
         cancellation?.cancel()
-        status = "Cancelando…"
+        status = localized("Cancelling…", "Cancelando…")
     }
 
     // MARK: - Output
@@ -164,20 +167,20 @@ final class StackModel {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.png]
         panel.nameFieldStringValue = saveDepth
-            ? "mapa_de_profundidad.png"
-            : "apilado_\(options.method.rawValue).png"
+            ? localized("depth_map.png", "mapa_de_profundidad.png")
+            : localized("stacked", "apilado") + "_\(options.method.rawValue).png"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         if frames.contains(where: { $0.standardizedFileURL.path.lowercased() == url.standardizedFileURL.path.lowercased() }) {
-            errorMessage = "No se puede sobrescribir una imagen de entrada."
+            errorMessage = localized("An input image cannot be overwritten.", "No se puede sobrescribir una imagen de entrada.")
             return
         }
-        status = "Guardando…"
+        status = localized("Saving…", "Guardando…")
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try PNG.write(image, to: url) }.value
-                status = "Guardado en \(url.path)"
+                status = localized("Saved to \(url.path)", "Guardado en \(url.path)")
             } catch {
-                status = "No se pudo guardar."
+                status = localized("Could not save.", "No se pudo guardar.")
                 errorMessage = error.localizedDescription
             }
         }

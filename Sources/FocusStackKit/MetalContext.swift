@@ -9,7 +9,7 @@ final class MetalContext {
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
-            throw StackError.metal("no hay una GPU disponible")
+            throw StackError.metal(localized("no GPU is available", "no hay una GPU disponible"))
         }
         self.device = device
         self.queue = queue
@@ -23,7 +23,7 @@ final class MetalContext {
     func pipeline(_ name: String) throws -> MTLComputePipelineState {
         if let existing = pipelines[name] { return existing }
         guard let function = library.makeFunction(name: name) else {
-            throw StackError.metal("falta el kernel \(name)")
+            throw StackError.metal(localized("missing kernel \(name)", "falta el kernel \(name)"))
         }
         let state = try device.makeComputePipelineState(function: function)
         pipelines[name] = state
@@ -36,7 +36,7 @@ final class MetalContext {
         descriptor.usage = [.shaderRead, .shaderWrite]
         descriptor.storageMode = .shared
         guard let texture = device.makeTexture(descriptor: descriptor) else {
-            throw StackError.metal("memoria de GPU insuficiente")
+            throw StackError.metal(localized("not enough GPU memory", "memoria de GPU insuficiente"))
         }
         return texture
     }
@@ -44,7 +44,7 @@ final class MetalContext {
     /// A zero-filled buffer.
     func makeBuffer(length: Int) throws -> MTLBuffer {
         guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
-            throw StackError.metal("memoria de GPU insuficiente")
+            throw StackError.metal(localized("not enough GPU memory", "memoria de GPU insuficiente"))
         }
         memset(buffer.contents(), 0, length)
         return buffer
@@ -55,7 +55,7 @@ final class MetalContext {
         try autoreleasepool {
             guard let commands = queue.makeCommandBuffer(),
                   let encoder = commands.makeComputeCommandEncoder() else {
-                throw StackError.metal("no se pudo crear el búfer de comandos")
+                throw StackError.metal(localized("could not create the command buffer", "no se pudo crear el búfer de comandos"))
             }
             do {
                 try body(Encoder(context: self, encoder: encoder))

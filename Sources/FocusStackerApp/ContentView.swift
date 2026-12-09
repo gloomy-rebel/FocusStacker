@@ -20,11 +20,11 @@ struct ContentView: View {
             model.open(urls)
             return true
         }
-        .alert("Error", isPresented: Binding(
+        .alert(localized("Error", "Error"), isPresented: Binding(
             get: { model.errorMessage != nil },
             set: { if !$0 { model.errorMessage = nil } }
         )) {
-            Button("Aceptar") {}
+            Button(localized("OK", "Aceptar")) {}
         } message: {
             Text(model.errorMessage ?? "")
         }
@@ -32,10 +32,10 @@ struct ContentView: View {
 
     private var viewer: some View {
         VStack(spacing: 0) {
-            Picker("Vista", selection: $model.preview) {
-                Text("Foto").tag(Preview.frame)
-                if model.resultImage != nil { Text("Resultado").tag(Preview.result) }
-                if model.depthImage != nil { Text("Profundidad").tag(Preview.depthMap) }
+            Picker(localized("View", "Vista"), selection: $model.preview) {
+                Text(localized("Photo", "Foto")).tag(Preview.frame)
+                if model.resultImage != nil { Text(localized("Result", "Resultado")).tag(Preview.result) }
+                if model.depthImage != nil { Text(localized("Depth", "Profundidad")).tag(Preview.depthMap) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -53,11 +53,11 @@ struct ContentView: View {
                     ZoomableImageView(image: image)
                 } else if model.frames.isEmpty {
                     ContentUnavailableView {
-                        Label("Sin imágenes", systemImage: "square.stack.3d.up")
+                        Label(localized("No images", "Sin imágenes"), systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Arrastra aquí una carpeta con imágenes PNG.")
+                        Text(localized("Drag a folder of PNG images here.", "Arrastra aquí una carpeta con imágenes PNG."))
                     } actions: {
-                        Button("Abrir…") { model.showOpenPanel() }
+                        Button(localized("Open…", "Abrir…")) { model.showOpenPanel() }
                     }
                 } else {
                     ProgressView()
@@ -106,8 +106,8 @@ private struct FrameList: View {
             }
         }
         .toolbar {
-            Button("Abrir", systemImage: "folder") { model.showOpenPanel() }
-                .help("Abrir carpeta o imágenes PNG")
+            Button(localized("Open", "Abrir"), systemImage: "folder") { model.showOpenPanel() }
+                .help(localized("Open a folder or PNG images", "Abrir carpeta o imágenes PNG"))
                 .disabled(model.isProcessing)
         }
     }
@@ -120,25 +120,25 @@ private struct SettingsPanel: View {
         VStack(alignment: .leading, spacing: 18) {
             Group {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Método").font(.headline)
-                    Picker("Método", selection: $model.options.method) {
-                        Text("A: media ponderada").tag(StackMethod.weightedAverage)
-                        Text("B: mapa de profundidad").tag(StackMethod.depthMap)
+                    Text(localized("Method", "Método")).font(.headline)
+                    Picker(localized("Method", "Método"), selection: $model.options.method) {
+                        Text(localized("A: weighted average", "A: media ponderada")).tag(StackMethod.weightedAverage)
+                        Text(localized("B: depth map", "B: mapa de profundidad")).tag(StackMethod.depthMap)
                     }
                     .pickerStyle(.radioGroup)
                     .labelsHidden()
                 }
 
                 ParameterSlider(
-                    title: "Radio", value: $model.options.radius, range: StackOptions.radiusRange,
-                    help: "Área que se analiza para medir la nitidez")
+                    title: localized("Radius", "Radio"), value: $model.options.radius, range: StackOptions.radiusRange,
+                    help: localized("Area analyzed to measure sharpness", "Área que se analiza para medir la nitidez"))
                 ParameterSlider(
-                    title: "Suavizado", value: $model.options.smoothing, range: StackOptions.smoothingRange,
-                    help: "Suaviza las transiciones entre fotos")
+                    title: localized("Smoothing", "Suavizado"), value: $model.options.smoothing, range: StackOptions.smoothingRange,
+                    help: localized("Softens the transitions between photos", "Suaviza las transiciones entre fotos"))
 
                 VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Alinear imágenes", isOn: $model.options.align)
-                    Toggle("Recortar al área común", isOn: $model.options.crop)
+                    Toggle(localized("Align images", "Alinear imágenes"), isOn: $model.options.align)
+                    Toggle(localized("Crop to common area", "Recortar al área común"), isOn: $model.options.crop)
                         .disabled(!model.options.align)
                 }
             }
@@ -149,15 +149,16 @@ private struct SettingsPanel: View {
                     // One bar for both states (indeterminate without progress),
                     // so that the cancel button does not move.
                     ProgressView(value: model.progress.map { Double($0.completed) / Double($0.total) }) {
-                        Text(model.progress.map { "\($0.stage.rawValue) \($0.completed)/\($0.total)" } ?? "Preparando…")
+                        Text(model.progress.map { "\($0.stage.name) \($0.completed)/\($0.total)" }
+                             ?? localized("Preparing…", "Preparando…"))
                             .monospacedDigit()
                     }
                     .progressViewStyle(.linear)
-                    Button("Cancelar") { model.cancel() }
+                    Button(localized("Cancel", "Cancelar")) { model.cancel() }
                         .keyboardShortcut(.cancelAction)
                 }
             } else {
-                Button("Procesar") { model.process() }
+                Button(localized("Process", "Procesar")) { model.process() }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                     .keyboardShortcut(.return)
@@ -166,9 +167,9 @@ private struct SettingsPanel: View {
 
             Divider()
             VStack(alignment: .leading, spacing: 8) {
-                Button("Guardar PNG…") { model.showSavePanel(depthMap: false) }
+                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel(depthMap: false) }
                     .disabled(model.result == nil)
-                Button("Guardar mapa de profundidad…") { model.showSavePanel(depthMap: true) }
+                Button(localized("Save Depth Map…", "Guardar mapa de profundidad…")) { model.showSavePanel(depthMap: true) }
                     .disabled(model.depthMap == nil)
             }
             .disabled(model.isProcessing)

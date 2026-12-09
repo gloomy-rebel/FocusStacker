@@ -1,4 +1,5 @@
 import AppKit
+import FocusStackKit
 import SwiftUI
 
 @main
@@ -11,7 +12,7 @@ struct FocusStackerApp: App {
             ContentView(model: model)
                 .frame(minWidth: 940, minHeight: 600)
                 .task {
-                    // `open FocusStacker.app --args <carpeta>` loads a folder at launch.
+                    // `open FocusStacker.app --args <folder>` loads a folder at launch.
                     let paths = CommandLine.arguments.dropFirst().filter { $0.hasPrefix("/") }
                     if !paths.isEmpty { model.open(paths.map { URL(fileURLWithPath: $0) }) }
                 }
@@ -19,15 +20,15 @@ struct FocusStackerApp: App {
         .defaultSize(width: 1280, height: 780)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Abrir…") { model.showOpenPanel() }
+                Button(localized("Open…", "Abrir…")) { model.showOpenPanel() }
                     .keyboardShortcut("o")
                     .disabled(model.isProcessing)
             }
             CommandGroup(replacing: .saveItem) {
-                Button("Guardar PNG…") { model.showSavePanel(depthMap: false) }
+                Button(localized("Save PNG…", "Guardar PNG…")) { model.showSavePanel(depthMap: false) }
                     .keyboardShortcut("s")
                     .disabled(model.result == nil || model.isProcessing)
-                Button("Guardar mapa de profundidad…") { model.showSavePanel(depthMap: true) }
+                Button(localized("Save Depth Map…", "Guardar mapa de profundidad…")) { model.showSavePanel(depthMap: true) }
                     .disabled(model.depthMap == nil || model.isProcessing)
             }
         }

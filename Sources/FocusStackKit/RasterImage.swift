@@ -137,7 +137,7 @@ public enum PNG {
     public static func write(_ image: RasterImage, to url: URL) throws {
         let name = url.lastPathComponent
         guard url.pathExtension.lowercased() == "png" else {
-            throw StackError.invalidOption("La salida debe terminar en .png: \(name)")
+            throw StackError.invalidOption(localized("The output must end in .png: \(name)", "La salida debe terminar en .png: \(name)"))
         }
         guard let cgImage = image.makeCGImage(),
               let destination = CGImageDestinationCreateWithURL(
