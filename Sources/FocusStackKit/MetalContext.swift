@@ -1,3 +1,4 @@
+import Foundation
 import Metal
 
 /// Device, command queue and compiled kernels.
@@ -6,6 +7,7 @@ final class MetalContext {
     let queue: MTLCommandQueue
     private let library: MTLLibrary
     private var pipelines: [String: MTLComputePipelineState] = [:]
+    private let lock = NSLock()
 
     init() throws {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
@@ -14,13 +16,15 @@ final class MetalContext {
         self.device = device
         self.queue = queue
         do {
-            library = try device.makeLibrary(source: metalSource, options: nil)
+            library = try device.makeLibrary(source: metalSource + retouchSource, options: nil)
         } catch {
             throw StackError.metal(error.localizedDescription)
         }
     }
 
     func pipeline(_ name: String) throws -> MTLComputePipelineState {
+        lock.lock()
+        defer { lock.unlock() }
         if let existing = pipelines[name] { return existing }
         guard let function = library.makeFunction(name: name) else {
             throw StackError.metal(localized("missing kernel \(name)", "falta el kernel \(name)"))

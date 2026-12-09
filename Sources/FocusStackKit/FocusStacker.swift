@@ -78,6 +78,23 @@ public struct StackResult: Sendable {
     public let alignments: [FrameAlignment]
     /// Which frame each pixel of `image` mostly comes from.
     public let sourceMap: SourceMap?
+    /// The part of the aligned frames that `image` shows.
+    public let area: PixelArea
+}
+
+/// A rectangle of pixels.
+public struct PixelArea: Equatable, Codable, Sendable {
+    public var x: Int
+    public var y: Int
+    public var width: Int
+    public var height: Int
+
+    public init(x: Int, y: Int, width: Int, height: Int) {
+        self.x = x
+        self.y = y
+        self.width = width
+        self.height = height
+    }
 }
 
 public final class FocusStacker {
@@ -88,7 +105,7 @@ public final class FocusStacker {
     /// Exponent applied to the focus measure by method A.
     private static let weightExponent: Float = 4
 
-    private let metal: MetalContext
+    let metal: MetalContext
 
     public init() throws {
         metal = try MetalContext()
@@ -308,7 +325,8 @@ public final class FocusStacker {
             origins = sourceMap.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
             depthImage = depthImage?.cropped(x: area.x, y: area.y, width: area.width, height: area.height)
         }
-        return StackResult(image: result, depthMap: depthImage, alignments: applied, sourceMap: origins)
+        return StackResult(image: result, depthMap: depthImage, alignments: applied, sourceMap: origins,
+                           area: PixelArea(x: area.x, y: area.y, width: area.width, height: area.height))
     }
 
     /// Method C, which needs a single pass over the frames.
@@ -371,7 +389,8 @@ public final class FocusStacker {
         return StackResult(
             image: image.cropped(x: area.x, y: area.y, width: area.width, height: area.height),
             depthMap: nil, alignments: alignments,
-            sourceMap: origins.cropped(x: area.x, y: area.y, width: area.width, height: area.height))
+            sourceMap: origins.cropped(x: area.x, y: area.y, width: area.width, height: area.height),
+            area: PixelArea(x: area.x, y: area.y, width: area.width, height: area.height))
     }
 
     // MARK: - Input
