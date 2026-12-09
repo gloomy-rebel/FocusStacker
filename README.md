@@ -26,7 +26,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/focus-stacker-demo.gif" width="900" alt="Demo of Focus Stacker: stacking a series of photos and retouching the result">
+  <img src="docs/media/focus-stacker-demo.png" width="900" alt="Demo of Focus Stacker: stacking a series of photos and retouching the result">
 </p>
 
 With a macro lens or a wide aperture, only a thin slice of the scene is in focus.

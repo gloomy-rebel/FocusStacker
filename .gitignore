@@ -5,3 +5,4 @@ build/
 output/
 *.png
 !docs/img/*.png
+!docs/media/*.png
