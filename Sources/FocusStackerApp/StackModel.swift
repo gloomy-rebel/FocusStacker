@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
 enum Preview: Hashable {
     case frame
     case result
+    case retouch
 }
 
 @MainActor @Observable
@@ -16,14 +17,25 @@ final class StackModel {
     private(set) var frames: [URL] = []
     var selectedFrame: URL? {
         didSet {
-            guard selectedFrame != oldValue, selectedFrame != nil else { return }
+            guard selectedFrame != oldValue, let url = selectedFrame else { return }
+            if preview == .retouch {
+                if let index = frames.firstIndex(of: url) { retouch?.selectSource(index) }
+                return
+            }
             preview = .frame
             loadSelectedFrame()
         }
     }
     let settings = AppSettings()
     var options = StackOptions()
-    var preview = Preview.frame
+    var preview = Preview.frame {
+        didSet { if preview == .retouch && retouch == nil { prepareRetouch() } }
+    }
+    private(set) var retouch: RetouchModel?
+    private(set) var isPreparingRetouch = false
+    private var stackResult: StackResult?
+    /// The photos in the order the result was made from them.
+    private var resultFrames: [URL] = []
 
     private(set) var frameImage: CGImage?
     private(set) var result: RasterImage?
@@ -55,6 +67,7 @@ final class StackModel {
         switch preview {
         case .frame: frameImage
         case .result: resultImage
+        case .retouch: nil
         }
     }
 
@@ -72,7 +85,7 @@ final class StackModel {
     }
 
     func open(_ urls: [URL]) {
-        guard !isProcessing else { return }
+        guard !isProcessing, confirmDiscardingRetouch() else { return }
         do {
             let selection = try ImageFile.selection(from: urls)
             guard selection.frames.count >= 2 else { throw StackError.notEnoughFrames }
@@ -83,6 +96,9 @@ final class StackModel {
             alignments = nil
             result = nil
             resultImage = nil
+            stackResult = nil
+            retouch = nil
+            preview = .frame
             selectedFrame = frames.first
             let count = frames.count, left = selection.skipped.count
             status = {
@@ -112,7 +128,9 @@ final class StackModel {
     // MARK: - Processing
 
     func process() {
-        guard !isProcessing, frames.count >= 2 else { return }
+        guard !isProcessing, frames.count >= 2, confirmDiscardingRetouch() else { return }
+        retouch = nil
+        if preview == .retouch { preview = .frame }
         isProcessing = true
         progress = nil
         snapshot = nil
@@ -159,6 +177,8 @@ final class StackModel {
                 use(output.frames, sortedByFocus: sorts)
                 if options.align { alignments = (output.frames, output.result.alignments) }
                 result = output.result.image
+                stackResult = output.result
+                resultFrames = output.frames
                 original = ImageFile.reference(of: output.frames)
                 resultImage = output.image
                 preview = .result
@@ -196,11 +216,51 @@ final class StackModel {
 
     // MARK: - Output
 
+    // MARK: - Retouching
+
+    private func prepareRetouch() {
+        guard let stackResult, !isPreparingRetouch else { return }
+        isPreparingRetouch = true
+        let frames = resultFrames
+        let box = Unchecked(stackResult)
+        Task {
+            do {
+                let session = try await Task.detached(priority: .userInitiated) {
+                    Unchecked(try FocusStacker().makeRetouchSession(frames: frames, result: box.value))
+                }.value.value
+                let model = RetouchModel(session: session, frames: frames)
+                model.onSourceChanged = { [weak self] index in self?.selectedFrame = frames[index] }
+                retouch = model
+                let first = selectedFrame.flatMap { frames.firstIndex(of: $0) } ?? frames.count / 2
+                model.selectSource(first)
+            } catch {
+                errorMessage = error.localizedDescription
+                preview = .result
+            }
+            isPreparingRetouch = false
+        }
+    }
+
+    /// Asks before throwing away strokes that were not saved.
+    func confirmDiscardingRetouch() -> Bool {
+        guard let retouch, retouch.isEdited else { return true }
+        let alert = NSAlert()
+        alert.messageText = localized("Discard the retouching?", "¿Descartar el retoque?")
+        alert.informativeText = localized(
+            "The strokes you painted have not been saved and will be lost.",
+            "Las pinceladas que has dado no se han guardado y se perderán.")
+        alert.addButton(withTitle: localized("Discard", "Descartar"))
+        alert.addButton(withTitle: localized("Cancel", "Cancelar"))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
     func showSavePanel() {
-        guard let image = result else { return }
+        let retouched = retouch?.isEdited == true
+        guard let image = retouched ? retouch?.session.exportImage() : result else { return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [settings.saveFormat.type]
         let base = localized("stacked", "apilado") + "_\(options.method.rawValue)"
+            + (retouched ? localized("_retouched", "_retocado") : "")
         panel.nameFieldStringValue = base + "." + settings.saveFormat.fileExtensions[0]
         let settings = settings
         panel.accessoryView = SaveAccessory.makeView(settings: settings) { format in
@@ -251,4 +311,10 @@ private final class CancellationFlag: @unchecked Sendable {
 
     var isCancelled: Bool { lock.withLock { value } }
     func cancel() { lock.withLock { value = true } }
+}
+
+/// Carries a value across a task boundary where the compiler cannot see it is safe.
+private struct Unchecked<Value>: @unchecked Sendable {
+    let value: Value
+    init(_ value: Value) { self.value = value }
 }

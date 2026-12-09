@@ -26,6 +26,32 @@ struct FocusStackerApp: App {
                     .keyboardShortcut("o")
                     .disabled(model.isProcessing)
             }
+            CommandGroup(replacing: .undoRedo) {
+                Button(localized("Undo", "Deshacer")) { model.retouch?.undo() }
+                    .keyboardShortcut("z")
+                    .disabled(model.preview != .retouch || model.retouch?.canUndo != true)
+                Button(localized("Redo", "Rehacer")) { model.retouch?.redo() }
+                    .keyboardShortcut("z", modifiers: [.command, .shift])
+                    .disabled(model.preview != .retouch || model.retouch?.canRedo != true)
+                Button(localized("Undo whole operation", "Deshacer operación completa")) { model.retouch?.undo(wholeOperation: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .option])
+                    .disabled(model.preview != .retouch || model.retouch?.canUndo != true)
+                Button(localized("Redo whole operation", "Rehacer operación completa")) { model.retouch?.redo(wholeOperation: true) }
+                    .keyboardShortcut("z", modifiers: [.command, .option, .shift])
+                    .disabled(model.preview != .retouch || model.retouch?.canRedo != true)
+            }
+            CommandMenu(localized("Retouch", "Retoque")) {
+                Button(localized("Use photo under pointer as source", "Usar la foto bajo el puntero como origen")) {
+                    model.retouch?.useHoveredAsSource()
+                }
+                .keyboardShortcut("u")
+                .disabled(model.preview != .retouch)
+                Button(localized("Show or hide grid", "Mostrar u ocultar cuadrícula")) {
+                    model.retouch?.showGrid.toggle()
+                }
+                .keyboardShortcut("g")
+                .disabled(model.preview != .retouch)
+            }
             CommandGroup(replacing: .saveItem) {
                 Button(localized("Save…", "Guardar…")) { model.showSavePanel() }
                     .keyboardShortcut("s")

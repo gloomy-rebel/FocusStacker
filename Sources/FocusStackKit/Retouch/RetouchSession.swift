@@ -109,6 +109,20 @@ public final class RetouchSession: @unchecked Sendable {
                                         width: series.info.width, height: series.info.height)
     }
 
+    public var device: MTLDevice { metal.device }
+    /// The image as the stack made it, for comparing.
+    public var baseTexture: MTLTexture { base }
+    public var imageColorSpace: CGColorSpace { colorSpace }
+
+    /// Where a clone stroke would take from while the brush is at `cursor`.
+    public func cloneMarker(cursor: SIMD2<Float>) -> SIMD2<Float>? {
+        lock.withLock {
+            guard let spot = cloneSource else { return nil }
+            if let shift = cloneShift { return cursor + SIMD2(Float(shift.x), Float(shift.y)) }
+            return SIMD2(Float(spot.x), Float(spot.y))
+        }
+    }
+
     public var isEdited: Bool { lock.withLock { history.applied > 0 } }
     public var canUndo: Bool { lock.withLock { active == nil && history.applied > 0 } }
     public var canRedo: Bool { lock.withLock { active == nil && history.applied < history.strokes.count } }
@@ -194,8 +208,8 @@ public final class RetouchSession: @unchecked Sendable {
                 frame = current
             case .clone:
                 guard let spot = cloneSource else { throw StackError.invalidOption(localized(
-                    "Set the clone source with a right click first.",
-                    "Fija antes el origen del clon con clic derecho.")) }
+                    "Set the clone source with Option-click first.",
+                    "Fija antes el origen del clon con ⌥ clic.")) }
                 if brush.cloneMode == .area {
                     if cloneShift == nil { cloneShift = spot &- start }
                     source = cloneShift!

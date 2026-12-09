@@ -12,8 +12,13 @@ struct ContentView: View {
             HStack(spacing: 0) {
                 viewer
                 Divider()
-                ParameterPanel(model: model)
-                    .frame(width: 270)
+                if model.preview == .retouch, let retouch = model.retouch {
+                    RetouchPanel(model: retouch)
+                        .frame(width: 270)
+                } else {
+                    ParameterPanel(model: model)
+                        .frame(width: 270)
+                }
             }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -21,12 +26,12 @@ struct ContentView: View {
             return true
         }
         .alert(localized("Error", "Error"), isPresented: Binding(
-            get: { model.errorMessage != nil },
-            set: { if !$0 { model.errorMessage = nil } }
+            get: { model.errorMessage != nil || model.retouch?.message != nil },
+            set: { if !$0 { model.errorMessage = nil; model.retouch?.message = nil } }
         )) {
             Button(localized("OK", "Aceptar")) {}
         } message: {
-            Text(model.errorMessage ?? "")
+            Text(model.errorMessage ?? model.retouch?.message ?? "")
         }
     }
 
@@ -34,7 +39,10 @@ struct ContentView: View {
         VStack(spacing: 0) {
             Picker(localized("View", "Vista"), selection: $model.preview) {
                 Text(localized("Photo", "Foto")).tag(Preview.frame)
-                if model.resultImage != nil { Text(localized("Result", "Resultado")).tag(Preview.result) }
+                if model.resultImage != nil {
+                    Text(localized("Result", "Resultado")).tag(Preview.result)
+                    Text(localized("Retouch", "Retoque")).tag(Preview.retouch)
+                }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -49,6 +57,12 @@ struct ContentView: View {
                         frameName: model.frames[snapshot.frameIndex].lastPathComponent,
                         frameCount: model.frames.count,
                         style: model.animation)
+                } else if model.preview == .retouch {
+                    if let retouch = model.retouch {
+                        RetouchPanes(model: retouch)
+                    } else {
+                        ProgressView(localized("Preparing…", "Preparando…"))
+                    }
                 } else if let image = model.shownImage {
                     ZoomableImageView(image: image)
                 } else if model.frames.isEmpty {
